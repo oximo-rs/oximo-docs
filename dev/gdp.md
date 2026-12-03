@@ -214,8 +214,23 @@ status and solution availability.
 
 Declare algebraic variables and objectives on the global model. The block
 receiver supports scalar algebraic constraints, including nonlinear expressions,
-ranges, indexed families, and `sum!`. **Conditional variables, objectives, cones,
+ranges, indexed families, and `sum!`. **Conditional variables, objectives,
 native indicators, and SOS constraints are not supported.**
+
+Blocks also accept second-order cones with affine components, either standard
+\\(\\lVert w \\rVert_2 \\le t\\) or rotated \\(\\lVert w \\rVert_2^2 \\le 2 u v\\):
+
+```rust
+let a = disjunct!(model, a, |d| {
+    soc_constraint!(d, disk, [x - 1.0, y - 1.0] <= 0.5);
+});
+let b = disjunct!(model, b, |d| {
+    soc_constraint!(d, [x + 1.0] in rotated(u, v));
+});
+```
+
+Hull writes the exact Hull of each cone. Big-M relaxes it to
+\\(\\lVert w \\rVert_2 \\le t + M (1 - y)\\).
 
 ## Boolean-tagged constraints
 
@@ -480,6 +495,7 @@ The main options are:
 | Option                                                                            | When to use it                                                                                                                               |
 | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `options.with_big_m(row, BigMValues::upper(value))` or `BigMValues::lower(value)` | Supply a justified \\(M\\) for one row side when you can improve on automatic estimation. Values must be finite and nonnegative.             |
+| `options.with_soc_big_m(cone, value)`                                             | Supply \\(M\\) for a conditional cone. It must cover \\(\\lVert w \\rVert_2 - t\\) wherever the cone is inactive.                            |
 | `BigM::default().with_fallback_big_m(value)`                                      | Supply a justified value for sides where automatic estimation cannot find a finite \\(M\\). It does not replace a finite automatic estimate. |
 | `BigM::default().with_hierarchical_tightening(false)`                             | Disable ancestor tightening for nested groups, for example to compare formulations.                                                          |
 | `options.with_bound_tightening(false)`                                            | Disable affine bound propagation, including hierarchical propagation. Estimates then rely on declared bounds.                                |
@@ -582,8 +598,13 @@ block has more than 512 such variables also uses the `Homogeneous` form.
   formats without cone constraints. Solvers usually still recognize it as a
   cone.
 
-`with_gdp(...)` switches `Explicit` cones to `Algebraic` when the backend does
-not accept rotated cones, so the same options work with any backend.
+`options.with_cone_output(output)` sets how every generated cone is written.
+Options include `Native`, `Standard`, `Rotated`, or `Algebraic` (quadratic rows).
+
+`with_gdp(...)` keeps a requested output when the backend accepts it, and
+always keeps `Algebraic`. Otherwise it writes rotated cones as standard cones
+for backends with only standard cones, and writes cones algebraically for
+backends without cones.
 
 Rows that cannot use the requested form at all keep the default perspective.
 This applies to rows whose nonlinear part is not quadratic and to rows that use
