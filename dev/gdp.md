@@ -521,8 +521,8 @@ The main options are:
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Hull::default().with_inclusive_policy(...)`                  | Rejects `AtLeastOne` groups by default. Enable `HullInclusivePolicy::Enumerate { max_patterns }` to preserve inclusive selection.                                                       |
 | `options.with_hull_reference_coordinate(variable, reference)` | References default to zero. Set a finite reference when a nonlinear function is undefined at zero, or to improve coordinate scaling. Pass a bare variable handle from the source model. |
-| `Hull::default().with_epsilon(value)`                         | Uses `1e-6` for nonlinear perspective regularization. A custom value must be finite and strictly between zero and one.                                                                  |
-| `Hull::default().with_quadratic(...)`                         | Uses `HullQuadratic::Perspective`. Select an exact, epsilon-free form for rows whose nonlinear part is quadratic; see [Quadratic rows](#quadratic-rows).                                |
+| `Hull::default().with_epsilon(value)`                         | Uses `1e-6` for nonlinear perspective regularization. A custom value must be finite and strictly between zero and one. It affects only rows and sides written as perspectives.          |
+| `Hull::default().with_quadratic(...)`                         | Uses `HullQuadratic::Auto(HullConeForm::Explicit)`, which picks an exact or convex form for each quadratic row side; see [Quadratic rows](#quadratic-rows).                             |
 
 A nonlinear reference must make both the reference evaluation and the generated
 perspective domain safe. It doesn't need to satisfy the branch's constraints, and a
@@ -555,14 +555,39 @@ variables at once; see [Affine rows and reference coordinates](#affine-rows-and-
 
 #### Quadratic rows
 
-By default, quadratic rows rely on the same regularized perspective formulation as other nonlinear rows. However, this approach divides by the activation variable, is exact only at binary values, and introduces a dependence on epsilon. Following Gusev and Bernal Neira,
-[Exact Hull Reformulation for Quadratically Constrained Generalized Disjunctive Programs](https://doi.org/10.48550/arXiv.2508.16093), rows with quadratic nonlinearities can instead use an exact Hull formulation that eliminates both division and epsilon.:
+The regularized perspective used for general nonlinear rows divides by the
+activation variable, is exact only at binary values, and depends on epsilon.
+Following Gusev and Bernal Neira,
+[Exact Hull Reformulation for Quadratically Constrained Generalized Disjunctive Programs](https://doi.org/10.48550/arXiv.2508.16093),
+rows with quadratic nonlinearities can instead use exact Hull formulations
+without division or epsilon. By default, Hull chooses a form for each
+one-sided row side:
 
-| `HullQuadratic` | Generated rows                                                                                                                                                                                                   | Use with                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `Perspective`   | Regularized perspective (default).                                                                                                                                                                               | Solvers that accept general nonlinear expressions.                                                          |
-| `Homogeneous`   | Quadratic rows that are exact at every activation value. A convex source row usually becomes nonconvex.                                                                                                          | Global solvers for nonconvex quadratics, such as Gurobi, SCIP, or BARON.                                    |
-| `Conic(form)`   | Convex sides become a rotated second-order cone plus a linear row, using one extra variable per side. Rotated-cone rows such as \\(x^2 \\le y z\\) become a single cone. Other sides use the `Homogeneous` form. | Conic solvers such as MOSEK, Gurobi, or SCIP when your quadratic disjunct rows are convex or rotated cones. |
+| Side                                                                 | Form                                                            |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Affine, or its quadratic part cancels                                | Exact affine Hull                                               |
+| Not quadratic, or uses a variable without a Hull copy                | Regularized perspective (whole row)                             |
+| Convex, with a cone                                                  | Exact cone (CEHR), a rotated second-order cone plus linear rows |
+| Nonconvex, but a rotated cone such as \\(x^2 \\le y z\\)             | Exact rotated cone                                              |
+| Convex, but no cone can be built                                     | Regularized perspective                                         |
+| Too large to certify (more than 512 variables linked by cross terms) | Regularized perspective                                         |
+| Otherwise nonconvex, or an equality                                  | Exact homogenization (GEHR)                                     |
+
+A `<=` side is convex when its quadratic part is convex, and a `>=` side when
+it is concave. Convexity is checked numerically for each block of variables
+linked by cross terms. As a result, a convex disjunct keeps a convex continuous
+relaxation, and every other quadratic side stays exact at fractional
+activations. See [Exact quadratic Hull](#exact-quadratic-hull) for the
+generated rows.
+
+`Hull::default().with_quadratic(...)` selects another strategy:
+
+| `HullQuadratic` | Generated rows                                                                                                                                   | Use with                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `Auto(form)`    | The per-side choice above (default, with `HullConeForm::Explicit`).                                                                              | Most models.                                                                     |
+| `Perspective`   | Regularized perspectives for every nonlinear row, as in Pyomo's `gdp.hull` and DisjunctiveProgramming.jl's `Hull()`. Skips the curvature checks. | Solvers that accept general nonlinear expressions, or matching those tools.      |
+| `Homogeneous`   | GEHR for every quadratic row: exact at every activation value, but a convex source row usually becomes nonconvex.                                | Global solvers for nonconvex quadratics, such as Gurobi, SCIP, or BARON.         |
+| `Conic(form)`   | Like `Auto`, but convex sides without a cone, and sides too large to certify, use GEHR instead of the perspective.                               | Conic or global solvers, when you prefer exactness to convexity for those sides. |
 
 ```rust
 use oximo::prelude::*;
@@ -579,24 +604,18 @@ let left = disjunct!(model, left, |d| {
 disjunction!(model, [upper, left]);
 objective!(model, Max, x + w);
 
-let hull = Hull::default().with_quadratic(HullQuadratic::Conic(HullConeForm::Explicit));
+// Both disks become exact cones with the default Hull.
 let result = Gurobi
-    .with_gdp(GdpReformulationOptions::new(hull))
+    .with_gdp(Hull::default())
     .solve(&model, &GurobiOptions::default())?;
 ```
-
-`Conic` treats each one-sided row side separately. A `<=` side becomes a cone
-when its quadratic part is convex, and a `>=` side when it is concave. Equality
-rows and all other sides use the `Homogeneous` form. Convexity is checked
-numerically for each block of variables linked by cross terms, and a side whose
-block has more than 512 such variables also uses the `Homogeneous` form.
 
 `HullConeForm` selects how each cone is written:
 
 - `Explicit` adds a rotated second-order cone constraint.
 - `Algebraic` writes the same cone as a quadratic row, for solvers or file
-  formats without cone constraints. Solvers usually still recognize it as a
-  cone.
+  formats without cone constraints, and skips building cone factors. Solvers
+  usually still recognize it as a cone.
 
 `options.with_cone_output(output)` sets how every generated cone is written.
 Options include `Native`, `Standard`, `Rotated`, or `Algebraic` (quadratic rows).
@@ -606,18 +625,20 @@ always keeps `Algebraic`. Otherwise it writes rotated cones as standard cones
 for backends with only standard cones, and writes cones algebraically for
 backends without cones.
 
-Rows that cannot use the requested form at all keep the default perspective.
-This applies to rows whose nonlinear part is not quadratic and to rows that use
-a variable without a Hull copy. These rows, quadratic equality rows, and
-one-sided sides that are neither convex nor rotated cones or that exceed the
-limit, are listed in `report.hull_quadratic_fallbacks` with their reason; see
-[Quadratic Hull reports](#quadratic-hull-reports).
+Source rows and sides that use neither a cone nor the exact affine Hull are
+listed in `report.hull_quadratic_fallbacks`, with the reason and the form used
+instead. See [Quadratic Hull reports](#quadratic-hull-reports).
+
+Quadratic rows generated by nested reformulations, such as child Big-M rows
+under an [enumerated](#inclusive-selection) Hull ancestor, do not get cones.
+Under `Auto`, they get the perspective when convex or too large to certify,
+and GEHR otherwise.
 
 In nested disjunctions, explicit cones stay exact cones through every Hull
-ancestor, unless an ancestor selects `Conic(HullConeForm::Algebraic)`, which
-writes them as quadratic rows. A Big-M ancestor keeps cones that are local to
-its branch and relaxes the others as quadratic rows. For algebraic cones and
-other quadratic rows, set the same `with_quadratic` option on enclosing Hull
+ancestor, unless an ancestor selects `HullConeForm::Algebraic`, which writes
+them as quadratic rows. A Big-M ancestor keeps cones that are local to its
+branch and relaxes the others as quadratic rows. For algebraic cones and other
+quadratic rows, use the same `with_quadratic` option on enclosing Hull
 disjunctions: an ancestor that
 [enumerates inclusive patterns](#inclusive-selection) with `Perspective` turns
 them back into regularized perspectives.
@@ -1161,9 +1182,9 @@ finite value strictly between zero and one. At binary activations the transforme
 row recovers the source behavior. For convex disjunct sets, the continuous
 relaxation approximates the closed perspective as epsilon approaches zero.
 Nonconvex source rows remain nonconvex. Choose a backend that supports the
-generated nonlinear expressions, such as SCIP. Quadratic rows can avoid epsilon
-with [`with_quadratic`](#quadratic-rows); see
-[Exact quadratic Hull](#exact-quadratic-hull).
+generated nonlinear expressions, such as SCIP. By default, quadratic rows
+avoid epsilon except for convex sides without a cone; see
+[Quadratic rows](#quadratic-rows) and [Exact quadratic Hull](#exact-quadratic-hull).
 
 A reference need not satisfy the branch's constraints, but it must make reference
 evaluations and the generated perspective domains safe. Validation covers the
@@ -1198,7 +1219,7 @@ together with the copy bounds. For \\(y > 0\\) it is the source row at
 \\(x = u / y\\), so for convex disjunct sets the continuous relaxation is the
 exact Hull, without epsilon.
 
-`HullQuadratic::Conic` uses an epigraph variable \\(t\\) for a convex side:
+`Auto` and `Conic` use an epigraph variable \\(t\\) for a convex side:
 
 $$
 u^\\top Q u \\le t\\, y, \\qquad t + c^\\top u + d\\, y \\le 0, \\qquad
@@ -1206,8 +1227,9 @@ u^\\top Q u \\le t\\, y, \\qquad t + c^\\top u + d\\, y \\le 0, \\qquad
 $$
 
 The first row is a rotated second-order cone, and \\(U\\) bounds \\(t\\) over
-the variable bounds. `HullConeForm::Explicit` factors \\(Q = L L^\\top\\) and
-writes it as
+the variable bounds. When \\(U\\) overflows the side has no cone (`UnboundedEpigraph`),
+so `Auto` uses the perspective and `Conic` uses GEHR. `HullConeForm::Explicit` factors
+\\(Q = L L^\\top\\) and writes it as
 
 $$
 \\lVert L^\\top u \\rVert_2^2 \\le 2 \\cdot \\tfrac{t}{2} \\cdot y.
@@ -1229,7 +1251,7 @@ $$
 
 The head coefficients and \\(k\\) must be exact in floating point. A side whose
 head cannot be written exactly, such as \\(x^2 \\le 3 y z + y + z\\), uses the
-`Homogeneous` form. As for convex sides, \\(F\\) can be looser than the source
+`Homogeneous` form, since it is not convex. As for convex sides, \\(F\\) can be looser than the source
 row by the convexity tolerance.
 
 #### Inclusive disjunctions
@@ -1373,23 +1395,28 @@ artifact storage.
 
 ### Quadratic Hull reports
 
-With [`with_quadratic`](#quadratic-rows), three more report fields describe the
-generated artifacts:
+Unless [`with_quadratic`](#quadratic-rows) selects `Perspective`, three more
+report fields describe the generated artifacts:
 
 | Field                             | Contents                                                                                                                                                                                                                                                              |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `report.hull_epigraphs`           | One entry per epigraph cone (convex sides only): source row, `side`, the epigraph variable `generated`, its bound `upper`, and the activation, as in `hull_variables`. `cones` lists the generated cone, explicit or algebraic, once per enumerated ancestor pattern. |
 | `report.hull_unshifted`           | One entry per shifted copy used in a cone: the `copy`, the unshifted variable `generated`, and its defining row in `constraints`.                                                                                                                                     |
-| `report.hull_quadratic_fallbacks` | Source rows, or row sides, that did not use the requested form. `side` is `None` when the whole row fell back, and `reason` explains why.                                                                                                                             |
+| `report.hull_quadratic_fallbacks` | Source rows, or row sides, that used neither a cone nor the exact affine Hull. `side` is `None` when the whole row fell back, `reason` explains why, `used` is the form used instead, and `convex` is the side's certified curvature.                                 |
+
+`fallback.is_loss()` marks entries that lose exactness or may lose convexity
+at fractional activations. `report.hull_quadratic_losses()` iterates over the
+losses only, use `fallback.display(&model)`:
 
 ```rust
-for fallback in &report.hull_quadratic_fallbacks {
-    println!("{:?} {:?}: {:?}", fallback.source, fallback.side, fallback.reason);
+for fallback in report.hull_quadratic_losses() {
+    println!("{}", fallback.display(&model));
 }
 ```
 
-Printing the report also shows the number of epigraphs, explicit cones, and
-fallbacks.
+```text
+a::c (upper): unbounded epigraph, used perspective [loss]
+```
 
 Transformed disjunct groups cannot be extended. Bound and parameter mutations
 that would invalidate transformed rows are rejected. To change dependent data,
@@ -1398,7 +1425,10 @@ update the unreformulated source and create a fresh transformed copy.
 Ordinary solver calls, persistent solves, and LP/MPS/NL export reject pending
 GDP components. `with_gdp(...).solve(...)` reformulates them before invoking the
 backend. Use `model.has_unreformulated_gdp()` to check whether reformulation is
-still required. Exported files contain the resulting algebraic model.
+still required. Exported files contain the resulting algebraic model. LP, MPS,
+and NL export cannot write the cones that the default Hull generates for
+quadratic rows; reformulate with `GdpConeOutput::Algebraic` first, see
+[Exporting cones](#exporting-cones).
 
 ## Examples and further reading
 
