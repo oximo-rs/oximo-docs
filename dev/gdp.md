@@ -1428,7 +1428,7 @@ backend. Use `model.has_unreformulated_gdp()` to check whether reformulation is
 still required. Exported files contain the resulting algebraic model. LP, MPS,
 and NL export cannot write the cones that the default Hull generates for
 quadratic rows; reformulate with `GdpConeOutput::Algebraic` first, see
-[Exporting cones](#exporting-cones).
+[Quadratic rows](#quadratic-rows).
 
 ## Examples and further reading
 
