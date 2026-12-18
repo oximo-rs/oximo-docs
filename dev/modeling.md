@@ -12,6 +12,11 @@ You write models using declarative macros that mirror algebraic notation, set al
 
 Everything on this page is re-exported from [`oximo::prelude`][prelude].
 
+A model is created for the backend that will solve it: `Model::<Highs>::new("name")`.
+The compiler then rejects any constraint or variable domain that backend cannot
+solve, at the line that adds it. Use `Model::untyped("name")` to check only when
+solving. See [typed and untyped models](../solvers/#typed-and-untyped-models).
+
 ## Variables
 
 Variables are the quantities a solver may choose. [`variable!`][variable]
@@ -21,8 +26,9 @@ you'd write them on paper.
 
 ```rust
 use oximo::prelude::*;
+use oximo::solvers::Highs;
 
-let m = Model::new("my_model");
+let m = Model::<Highs>::new("my_model");
 
 variable!(m, x >= 0.0);                 // continuous, x ≥ 0
 variable!(m, 0.0 <= y <= 10.0);         // continuous, 0 ≤ y ≤ 10
@@ -70,7 +76,7 @@ for price in [1.0, 1.6, 2.0] {
 }
 ```
 
-A parameter times a variable stays linear, so the model kind is unchanged by re-binding.
+A parameter times a variable stays linear, so re-binding a parameter never changes what the model contains.
 Re-binding returns a `ModelError` when the write is invalid, for example a
 non-finite value or a bound-ordering conflict, and leaves the previous value in
 place.
@@ -120,7 +126,7 @@ it like `x[seattle,nyc]`. Bounds apply uniformly by default. A multi-index
 family ranges over a Cartesian product.
 
 ```rust
-let m = Model::new("transport");
+let m = Model::<Highs>::new("transport");
 
 variable!(m, x[r in routes] >= 0.0);        // one var per route
 variable!(m, y[k in items] >= 0.0, Int);    // integer family
@@ -157,7 +163,7 @@ Arithmetic produces non-`Copy` computed expressions. Borrow a computed
 expression to reuse it, or pass it by value to consume it:
 
 ```rust
-let m = Model::new("expression ownership");
+let m = Model::<Highs>::new("expression ownership");
 variable!(m, x);
 variable!(m, y);
 
@@ -266,15 +272,15 @@ constants.
 
 SOC components and bounds, PSD matrix entries, and indicator consequents must
 have constant or affine Rust types. Narrow dynamic expressions explicitly with
-`try_affine()` before passing them to these constructors:
+`as_affine()` before passing them to these constructors:
 
 ```rust
-let m = Model::new("checked affine input");
+let m = Model::<Clarabel>::new("checked affine input");
 
 variable!(m, x);
 variable!(m, t >= 0.0);
 
-let component = x.powi(1).try_affine().expect("component must be affine");
+let component = x.powi(1).as_affine().expect("component must be affine");
 soc_constraint!(m, [component] <= t);
 ```
 
@@ -427,15 +433,16 @@ indicator_constraint!(
 
 Gurobi, MOSEK, and SCIP consume indicators natively. GAMS supports them when an
 explicit COPT, CPLEX, Gurobi, SCIP, or Xpress sub-solver is selected. Other
-backends return `SolverError::UnsupportedIndicator` while active indicators
-remain in the model. To use one of those backends, explicitly replace the
-indicators with linear Big-M rows:
+backends, such as HiGHS, accept indicators on a typed model, but solving returns
+an error naming `reformulate_indicators` while active indicators remain. oximo
+never changes the formulation implicitly; explicitly replace the indicators
+with linear Big-M rows:
 
 ```rust
 use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
-let m = Model::new("reformulated_indicators");
+let m = Model::<Highs>::new("reformulated_indicators");
 variable!(m, produce, Binary);
 variable!(m, 0.0 <= quantity <= 10.0);
 indicator_constraint!(m, capacity, produce == 1 => quantity <= 7.0);
@@ -531,16 +538,16 @@ Use `Model::add_sos_constraint` instead when supplying explicit weights from a
 runtime iterator.
 
 Backends with native SOS support, such as Gurobi and SCIP, consume these constraints
-directly. Other backends reject a model while it still contains active SOS
-constraints. oximo never changes the formulation implicitly, but you can
-explicitly replace every active SOS with a portable MILP formulation before
-using a backend such as HiGHS:
+directly. Other backends, such as HiGHS, accept SOS constraints on a typed
+model, but solving returns an error naming `reformulate_sos` while active SOS
+constraints remain. oximo never changes the formulation implicitly, but you can
+explicitly replace every active SOS with a portable MILP formulation:
 
 ```rust
 use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
-let m = Model::new("reformulated_sos");
+let m = Model::<Highs>::new("reformulated_sos");
 variable!(m, 0.0 <= x <= 10.0);
 variable!(m, 0.0 <= y <= 10.0);
 variable!(m, 0.0 <= z <= 10.0);
@@ -555,8 +562,9 @@ let result = Highs.solve(&m, &HighsOptions::default())?;
 ```
 
 `Model::reformulate_sos` modifies the model in place and returns the generated
-variable and constraint IDs. To retain the native-SOS model—for example, to
-solve it with Gurobi as well—produce an independent transformed model instead:
+variable and constraint IDs. To keep the native-SOS model, for example to also
+solve it with Gurobi on a `Model<(Highs, Gurobi)>`, produce an independent
+transformed model instead:
 
 ```rust
 let reformulated = m.to_reformulated_sos_model(SosReformulationOptions::default())?;
@@ -654,7 +662,7 @@ objective!(m1, Min, (1.0 - x).powi(2) + 100.0 * (y - x.powi(2)).powi(2));
 // Quadratic constraint (QCP)
 constraint!(m2, disk, x.square() + y.square() <= 1.0);
 
-// Second-order cone ||(x, y)|| <= t (model kind: SOCP)
+// Second-order cone ||(x, y)|| <= t (SOCP)
 soc_constraint!(m3, cone, [x, y] <= t);
 
 // Transcendental utility (MINLP when any variable is integer/binary)
@@ -664,10 +672,12 @@ objective!(m4, Max, sum!(u[i] * (1.0 + w[i] * x[i]).log() for i in items));
 constraint!(m5, response, x.exp() + y.tanh() <= x.max(y) + 3.0);
 ```
 
-Check the inferred [`ModelKind`][ModelKind] with [`Model::kind()`][Model]. It
-summarizes the built-in algebraic and conic views. Use
-[`validate_model`](../solvers/#checking-model-compatibility) to check whether the
-chosen backend accepts the complete model, its declared pairs, and options.
+Each model must be typed for a backend that solves what it contains, for example
+`Model<Scip>` for the nonlinear and quadratic rows and `Model<Clarabel>` for the
+cone; HiGHS rejects all three at compile time. `m.signature()` summarizes what a
+model contains; see [checking the model structure](../debugging/#checking-the-model-structure).
+Use [`validate_model`](../solvers/#checking-model-compatibility) to check the
+complete model and options before solving.
 
 ### Preserving factors during nonlinear evaluation
 
@@ -693,7 +703,7 @@ constant) from the same model.
 ```rust
 use oximo::prelude::*;
 
-let m = Model::new("incremental terms");
+let m = Model::<Highs>::new("incremental terms");
 variable!(m, x[i in 0..3]);
 
 let mut builder = m.affine_builder();
@@ -748,7 +758,7 @@ products arrive incrementally. Adding terms writes no intermediate expression
 nodes:
 
 ```rust
-let m = Model::new("quadratic coefficients");
+let m = Model::<Scip>::new("quadratic coefficients");
 variable!(m, x);
 variable!(m, y);
 
@@ -773,7 +783,6 @@ constraint!(m, bound, next <= 9.0);
 
 [prelude]: https://docs.rs/oximo/latest/oximo/prelude/index.html
 [Model]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html
-[ModelKind]: https://docs.rs/oximo/latest/oximo/prelude/enum.ModelKind.html
 [Set]: https://docs.rs/oximo/latest/oximo/prelude/struct.Set.html
 [Expr]: https://docs.rs/oximo/latest/oximo/prelude/struct.Expr.html
 [dot]: https://docs.rs/oximo/latest/oximo/prelude/fn.dot.html

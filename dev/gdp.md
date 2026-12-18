@@ -94,7 +94,7 @@ constraints or attach them to individual conditional rows:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("Boolean decisions");
+let model = Model::untyped("Boolean decisions");
 boolean_variable!(model, selected);
 boolean_variable!(model, mode[i in 0..2]);
 ```
@@ -164,7 +164,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::new("unit selection");
+    let model = Model::untyped("unit selection");
     variable!(model, 0.0 <= flow <= 10.0);
     variable!(model, 0.0 <= cost <= 2.0);
 
@@ -256,7 +256,7 @@ $$
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("tagged choices");
+let model = Model::untyped("tagged choices");
 variable!(model, 0.0 <= x <= 3.0);
 boolean_variable!(model, selected[i in 0..2]);
 
@@ -441,7 +441,7 @@ with `parent = ...`:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("nested technology selection");
+let model = Model::untyped("nested technology selection");
 variable!(model, 0.0 <= flow <= 8.0);
 boolean_variable!(model, present);
 boolean_variable!(model, absent);
@@ -540,7 +540,7 @@ zero is not a valid reference for the logarithm below:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("logarithmic Hull");
+let model = Model::untyped("logarithmic Hull");
 variable!(model, 1.0 <= flow <= 4.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, flow.ln() <= 3.0_f64.ln());
@@ -592,7 +592,7 @@ generated rows.
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("two disks");
+let model = Model::untyped("two disks");
 variable!(model, -5.0 <= x <= 5.0);
 variable!(model, -5.0 <= w <= 5.0);
 let upper = disjunct!(model, upper, |d| {
@@ -651,7 +651,7 @@ explicitly enable local activation-pattern enumeration:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("inclusive Hull");
+let model = Model::untyped("inclusive Hull");
 variable!(model, 0.0 <= flow <= 4.0);
 boolean_variable!(model, left);
 boolean_variable!(model, right);
@@ -747,7 +747,7 @@ Inspect a fully validated reformulation without changing the source model:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("planned Hull");
+let model = Model::untyped("planned Hull");
 variable!(model, 0.0 <= flow <= 4.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, flow <= 2.0);
@@ -952,7 +952,7 @@ lower bound does not matter:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("missing M");
+let model = Model::untyped("missing M");
 variable!(model, x);
 boolean_variable!(model, active);
 let row = disjunct_constraint!(model, active, limit, x <= 2.0);
@@ -970,7 +970,7 @@ encode that restriction when rebuilding the source. The upper \\(M\\) is then es
 as 20, apart from numerical rounding:
 
 ```rust
-let bounded = Model::new("bounded M");
+let bounded = Model::untyped("bounded M");
 variable!(bounded, 0.0 <= x <= 22.0);
 boolean_variable!(bounded, active);
 disjunct_constraint!(bounded, active, limit, x <= 2.0);
@@ -1019,7 +1019,7 @@ though a conditional row would make \\(x\\) positive when selected:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("unsafe logarithm");
+let model = Model::untyped("unsafe logarithm");
 variable!(model, 0.0 <= x <= 10.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, positive, x >= 1.0);
@@ -1039,7 +1039,7 @@ Choose one of the following fixes:
 mode, rebuild with a strictly positive global lower bound:
 
 ```rust
-let safe = Model::new("safe logarithm");
+let safe = Model::untyped("safe logarithm");
 variable!(safe, 1.0 <= x <= 10.0);
 boolean_variable!(safe, active);
 disjunct_constraint!(safe, active, log_cap, x.ln() <= 1.0);
@@ -1135,7 +1135,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::new("nested Hull technology selection");
+    let model = Model::untyped("nested Hull technology selection");
     variable!(model, 0.0 <= flow <= 8.0);
     boolean_variable!(model, present);
     boolean_variable!(model, absent);
