@@ -36,41 +36,46 @@ and `VectorAffine` in `SecondOrderCone` represents a second-order cone constrain
 
 Each table cell describes how the backend handles the corresponding pair:
 
-- **native**: The backend supports the pair natively.
-- **native if `...`**: The backend supports the pair when the specified condition holds.
-The condition is checked at solve time. For example, `ConeRepresentable` requires a quadratic
-constraint to be recognized as a second-order cone.
-- **after `...`**: The pair is supported after applying the named reformulation before solving.
-For example, `IndicatorBigM` refers to `reformulate_indicators`, and `SosBinary` refers to `reformulate_sos`.
-- **-**: The backend does not support the pair.
+- **✓**: The backend supports the pair natively.
+- **✓¹**: Supported natively if `ConeRepresentable`: the quadratic constraint must be
+recognized as a second-order cone. The condition is checked at solve time.
+- **✓²**: Supported natively if `SelectedConfiguration`: the selected sub-solver or algorithm
+must support the pair. The condition is checked at solve time.
+- **R**: Supported after applying a reformulation before solving: `reformulate_sos` (`SosBinary`)
+for `Sos1` and `Sos2`, and `reformulate_indicators` (`IndicatorBigM`) for `Indicator`.
+- **—**: The backend does not support the pair.
 
-| Function          | Set                        | [`Highs`][Highs]      | [`Clarabel`][Clarabel]        | [`Scip`][Scip] | [`Gurobi`][Gurobi] | [`Mosek`][Mosek]  | [`Baron`][Baron]      | [`Pounce`][Pounce]                | [`Gams`][Gams]                                                     |
-| ----------------- | -------------------------- | --------------------- | ----------------------------- | -------------- | ------------------ | ----------------- | --------------------- | --------------------------------- | ------------------------------------------------------------------ |
-| `SingleVariable`  | `Integer`                  | native                | -                             | native         | native             | native            | native                | -                                 | native                                                             |
-| `SingleVariable`  | `Binary`                   | native                | -                             | native         | native             | native            | native                | -                                 | native                                                             |
-| `SingleVariable`  | `SemiContinuous`           | native                | -                             | native         | native             | -                 | -                     | -                                 | native                                                             |
-| `SingleVariable`  | `SemiInteger`              | native                | -                             | native         | native             | -                 | -                     | -                                 | native                                                             |
-| `ScalarAffine`    | `LessThan`                 | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarAffine`    | `GreaterThan`              | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarAffine`    | `EqualTo`                  | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarAffine`    | `Interval`                 | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarAffine`    | `ObjectiveSet`             | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarQuadratic` | `LessThan`                 | -                     | native if `ConeRepresentable` | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarQuadratic` | `GreaterThan`              | -                     | native if `ConeRepresentable` | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarQuadratic` | `EqualTo`                  | -                     | -                             | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarQuadratic` | `Interval`                 | -                     | -                             | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarQuadratic` | `ObjectiveSet`             | native                | native                        | native         | native             | native            | native                | native                            | native                                                             |
-| `ScalarNonlinear` | `LessThan`                 | -                     | -                             | native         | native             | -                 | native                | native                            | native                                                             |
-| `ScalarNonlinear` | `GreaterThan`              | -                     | -                             | native         | native             | -                 | native                | native                            | native                                                             |
-| `ScalarNonlinear` | `EqualTo`                  | -                     | -                             | native         | native             | -                 | native                | native                            | native                                                             |
-| `ScalarNonlinear` | `Interval`                 | -                     | -                             | native         | native             | -                 | native                | native                            | native                                                             |
-| `ScalarNonlinear` | `ObjectiveSet`             | -                     | -                             | native         | native             | -                 | native                | native                            | native                                                             |
-| `VectorAffine`    | `SecondOrderCone`          | -                     | native                        | native         | native             | native            | native                | native if `SelectedConfiguration` | native                                                             |
-| `VectorAffine`    | `RotatedSecondOrderCone`   | -                     | native                        | native         | native             | native            | native                | native if `SelectedConfiguration` | native                                                             |
-| `SymmetricAffine` | `PositiveSemidefiniteCone` | -                     | -                             | -              | -                  | native            | -                     | -                                 | -                                                                  |
-| `VariableVector`  | `Sos1`                     | after `SosBinary`     | -                             | native         | native             | after `SosBinary` | after `SosBinary`     | -                                 | native                                                             |
-| `VariableVector`  | `Sos2`                     | after `SosBinary`     | -                             | native         | native             | after `SosBinary` | after `SosBinary`     | -                                 | native                                                             |
-| `Indicator`       | `IndicatorSet`             | after `IndicatorBigM` | -                             | native         | native             | native            | after `IndicatorBigM` | -                                 | native if `SelectedConfiguration`, otherwise after `IndicatorBigM` |
+<div class="support-matrix">
+
+| Function          | Set                                        | [Highs][Highs] | [Clarabel][Clarabel] | [Scip][Scip] | [Gurobi][Gurobi] | [Mosek][Mosek] | [Baron][Baron] | [Pounce][Pounce] | [Gams][Gams] |
+| ----------------- | ------------------------------------------ | :------------: | :------------------: | :----------: | :--------------: | :------------: | :------------: | :--------------: | :----------: |
+| `SingleVariable`  | `Integer`                                  |       ✓        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        —         |      ✓       |
+| `SingleVariable`  | `Binary`                                   |       ✓        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        —         |      ✓       |
+| `SingleVariable`  | `SemiContinuous`                           |       ✓        |          —           |      ✓       |        ✓         |       —        |       —        |        —         |      ✓       |
+| `SingleVariable`  | `SemiInteger`                              |       ✓        |          —           |      ✓       |        ✓         |       —        |       —        |        —         |      ✓       |
+| `ScalarAffine`    | `LessThan`                                 |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `GreaterThan`                              |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `EqualTo`                                  |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `Interval`                                 |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `ObjectiveSet`                             |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `LessThan`                                 |       —        |          ✓¹          |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `GreaterThan`                              |       —        |          ✓¹          |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `EqualTo`                                  |       —        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `Interval`                                 |       —        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `ObjectiveSet`                             |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `LessThan`                                 |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `GreaterThan`                              |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `EqualTo`                                  |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `Interval`                                 |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `ObjectiveSet`                             |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `VectorAffine`    | `SecondOrderCone`                          |       —        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓²        |      ✓       |
+| `VectorAffine`    | <code>Rotated<wbr>SecondOrderCone</code>   |       —        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓²        |      ✓       |
+| `SymmetricAffine` | <code>Positive<wbr>SemidefiniteCone</code> |       —        |          —           |      —       |        —         |       ✓        |       —        |        —         |      —       |
+| `VariableVector`  | `Sos1`                                     |       R        |          —           |      ✓       |        ✓         |       R        |       R        |        —         |      ✓       |
+| `VariableVector`  | `Sos2`                                     |       R        |          —           |      ✓       |        ✓         |       R        |       R        |        —         |      ✓       |
+| `Indicator`       | `IndicatorSet`                             |       R        |          —           |      ✓       |        ✓         |       ✓        |       R        |        —         |    ✓² / R    |
+
+</div>
 
 GAMS and POUNCE report the union of supported pairs across all configurations.
 The selected sub-solver or algorithm may support a narrower subset at solve time.
@@ -103,7 +108,7 @@ soc_constraint!(m, cone, [x] <= t); // error: HiGHS cannot solve this pair
 
 - A tuple target, `Model::<(Highs, Gurobi)>::new(..)`, accepts only what every
   member solves, and can be solved by each of them.
-- `native if` and `after` cells compile, and are checked when solving: an
+- **✓¹**, **✓²**, and **R** cells compile, and are checked when solving: an
   unreformulated indicator on a `Model<Highs>` returns an error naming
   `reformulate_indicators`.
 - `Model::untyped(..)` accepts everything and checks the model when solving.
