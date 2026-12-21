@@ -81,11 +81,11 @@ Expression operators and rules about combining pairs differ by backend:
 
 - [`Highs`][Highs]: all operators. Rejects: HiGHS does not solve quadratic objectives with discrete variables.
 - [`Clarabel`][Clarabel]: all operators.
-- [`Scip`][Scip]: all operators except `cbrt`, `exp2`, `expm1`, `log2`, `log10`, `log1p`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `variable-exponent pow`, `atan2`, `min`, `max`.
-- [`Gurobi`][Gurobi]: all operators except `cbrt`, `expm1`, `log1p`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `atan2`.
+- [`Scip`][Scip]: all operators except `cbrt`, `exp2`, `expm1`, `log2`, `log10`, `log1p`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `variable-exponent pow`, `atan2`, `min`, `max`, `floor`, `ceil`, `trunc`, `round`, `frac`, `entropy`, `normcdf`, `mod`, `signpower`, `centropy`.
+- [`Gurobi`][Gurobi]: all operators except `cbrt`, `expm1`, `log1p`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `atan2`, `floor`, `ceil`, `trunc`, `round`, `frac`, `entropy`, `normcdf`, `mod`, `signpower`, `centropy`.
 - [`Mosek`][Mosek]: all operators. Rejects: MOSEK PSD models require continuous variables, an affine objective, affine or conic rows, and no indicators.
-- [`Baron`][Baron]: all operators except `cbrt`, `expm1`, `log2`, `log1p`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `atan2`, `min`, `max`.
-- [`Pounce`][Pounce]: all operators.
+- [`Baron`][Baron]: all operators except `cbrt`, `expm1`, `log2`, `log1p`, `tan`, `asin`, `acos`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `atan2`.
+- [`Pounce`][Pounce]: all operators except `floor`, `ceil`, `trunc`, `round`, `frac`, `mod`.
 - [`Gams`][Gams]: all operators except `cbrt`, `expm1`, `log1p`, `asinh`, `acosh`, `atanh`.
 
 ### Typed and untyped models

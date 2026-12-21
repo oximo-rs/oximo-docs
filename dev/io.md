@@ -70,8 +70,9 @@ trees. The reader uses the same mapping for ASCII and little-endian binary NL:
 
 | Opcode | Operation     | oximo support                           |
 | ------ | ------------- | --------------------------------------- |
-| `o13`  | `floor`       | Not represented by the expression model |
-| `o14`  | `ceil`        | Not represented by the expression model |
+| `o4`   | `mod`         | Read and written                        |
+| `o13`  | `floor`       | Read and written                        |
+| `o14`  | `ceil`        | Read and written                        |
 | `o15`  | `abs`         | Read and written                        |
 | `o16`  | unary `-`     | Read and written                        |
 | `o34`  | logical `not` | Logical expressions are not represented |
@@ -91,15 +92,16 @@ trees. The reader uses the same mapping for ASCII and little-endian binary NL:
 | `o51`  | `asin`        | Read and written                        |
 | `o52`  | `acosh`       | Read and written                        |
 | `o53`  | `acos`        | Read and written                        |
+| `o58`  | `trunc`       | Read and written with zero digits       |
 
 `exp2(x)` is written exactly as the power expression `2 ^ x` (`o5`), because
 NL has no separate `exp2` opcode.
 
-The oximo operations `cbrt`, `expm1`, `log1p`, and `log2` also have no direct
-NL opcode. Writing one returns
-[`IoError::UnsupportedNonlinearOperator`][IoError].
-Reading `floor`, `ceil`, logical `not`, or another
-well-formed but unrepresentable opcode returns [`IoError::UnsupportedNl`][IoError].
+The oximo operations `cbrt`, `expm1`, `log1p`, `log2`, `round`, `fract`,
+`entropy`, `norm_cdf`, `signpow`, and `centropy` also have no direct NL opcode.
+Writing one returns [`IoError::UnsupportedNonlinearOperator`][IoError].
+Reading logical `not`, `trunc` with nonzero digits, or another well-formed but
+unrepresentable opcode returns [`IoError::UnsupportedNl`][IoError].
 
 ## Names round-trip
 

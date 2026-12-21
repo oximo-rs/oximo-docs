@@ -653,6 +653,8 @@ linear terms and indexed aggregations. [`Expr`][Expr] provides:
   `asin`, `acos`, and `atan`,
 - hyperbolic and inverse-hyperbolic functions: `sinh`, `cosh`, `tanh`,
   `asinh`, `acosh`, and `atanh`,
+- rounding: `floor`, `ceil`, `trunc`, `round`, `fract`, and `%`/`modulo`,
+- `entropy`, `norm_cdf`, `signpow`, and `centropy`,
 - binary `atan2`, `min`, and `max`.
 
 ```rust
