@@ -230,13 +230,64 @@
     return null;
   }
 
+  // Ranges [start, end) of `//` and `/* */` comments, skipping string and
+  // char literals so that e.g. "https://..." is not mistaken for a comment.
+  function commentRanges(text) {
+    var ranges = [];
+    var i = 0;
+    var n = text.length;
+    while (i < n) {
+      var c = text[i];
+      var next = text[i + 1];
+      if (c === '/' && next === '/') {
+        var eol = text.indexOf('\n', i);
+        if (eol === -1) eol = n;
+        ranges.push([i, eol]);
+        i = eol;
+      } else if (c === '/' && next === '*') {
+        var depth = 1;
+        var j = i + 2;
+        while (j < n && depth > 0) {
+          if (text[j] === '/' && text[j + 1] === '*') { depth++; j += 2; }
+          else if (text[j] === '*' && text[j + 1] === '/') { depth--; j += 2; }
+          else j++;
+        }
+        ranges.push([i, j]);
+        i = j;
+      } else if (c === 'r' && (next === '"' || next === '#') && !/[A-Za-z0-9_]/.test(text[i - 1] || '')) {
+        var k = i + 1;
+        var hashes = '';
+        while (text[k] === '#') { hashes += '#'; k++; }
+        if (text[k] !== '"') { i++; continue; }
+        var close = text.indexOf('"' + hashes, k + 1);
+        i = close === -1 ? n : close + 1 + hashes.length;
+      } else if (c === '"') {
+        var s = i + 1;
+        while (s < n && text[s] !== '"') s += text[s] === '\\' ? 2 : 1;
+        i = s + 1;
+      } else if (c === '\'') {
+        var esc = /^'\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]+\}|.)'/.exec(text.slice(i, i + 12));
+        if (esc) i += esc[0].length;
+        else if (next !== '\n' && text[i + 2] === '\'') i += 3;
+        else i++;
+      } else {
+        i++;
+      }
+    }
+    return ranges;
+  }
+
   function collectMatches(text) {
     var matches = [];
+    var comments = commentRanges(text);
+    var ci = 0;
     var regex = new RegExp(IDENT_RE.source, 'g');
     var match;
     while ((match = regex.exec(text))) {
       var start = match.index;
       var end = start + match[0].length;
+      while (ci < comments.length && comments[ci][1] <= start) ci++;
+      if (ci < comments.length && comments[ci][0] <= start) continue;
       var dot = text[start - 1] === '.' && text[start - 2] !== '.';
       var path = text.slice(start - 2, start) === '::';
       var receiver = null;
