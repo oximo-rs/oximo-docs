@@ -6,11 +6,16 @@ weight = 4
 
 oximo is solver-agnostic, and provides a variety of backends to solve your optimization models.
 
-Every backend implements the same [`Solver`][Solver] trait, so swapping engines is a one-line change. The general pattern is:
+Every backend implements the same [`Solver`][Solver] trait, so swapping engines is easy. The general pattern is:
 
 ```rust
-let result = Backend.solve(&model, &BackendOptions::default())?;
+let model = Model::<Backend>::new("name");
+// ...
+let result = model.solve(&BackendOptions::default())?;
 ```
+
+This solves with the backend the model is typed for. You can also call `solve` on
+a solver, `Backend.solve(&model, &options)`.
 
 `result` is a [`SolverResult`][SolverResult], the same struct regardless of backend.
 
@@ -192,7 +197,9 @@ use oximo::prelude::*;
 use oximo::solvers::Highs;
 use std::time::Duration;
 
-let result = Highs.solve(&m, &HighsOptions::default()
+let m = Model::<Highs>::new("model");
+// ...
+let result = m.solve(&HighsOptions::default()
     .time_limit(Duration::from_secs(60))
     .threads(4)
     .mip_gap(0.01)
@@ -220,7 +227,9 @@ and handles continuous LP, QP (convex quadratic objectives), and SOCP models.
 use oximo::prelude::*;
 use oximo::solvers::Clarabel;
 
-let result = Clarabel.solve(&m, &ClarabelOptions::default())?;
+let m = Model::<Clarabel>::new("model");
+// ...
+let result = m.solve(&ClarabelOptions::default())?;
 ```
 
 ### Semidefinite models
@@ -249,7 +258,9 @@ Primal and PSD dual matrices are available through the
 use oximo::prelude::*;
 use oximo::pounce::{Pounce, PounceOptions, PounceSolverSelection};
 
-let result = Pounce.solve(&m, &PounceOptions::default())?;
+let m = Model::<Pounce>::new("model");
+// ...
+let result = m.solve(&PounceOptions::default())?;
 ```
 
 ### Derivatives
@@ -319,7 +330,9 @@ use oximo::prelude::*;
 use oximo::solvers::Scip;
 use oximo::ScipOptions;
 
-let result = Scip::new().solve(&m, &ScipOptions::default()
+let m = Model::<Scip>::new("model");
+// ...
+let result = m.solve(&ScipOptions::default()
     .mip_gap(0.01)
     .node_limit(10_000))?;
 ```
@@ -367,7 +380,9 @@ use oximo::prelude::*;
 use oximo::solvers::Gurobi;
 use std::time::Duration;
 
-let result = Gurobi.solve(&m, &GurobiOptions::default()
+let m = Model::<Gurobi>::new("model");
+// ...
+let result = m.solve(&GurobiOptions::default()
     .time_limit(Duration::from_secs(120))
     .mip_focus(1)
     .seed(101))?;
@@ -407,7 +422,9 @@ use oximo::prelude::*;
 use oximo::solvers::Mosek;
 use std::time::Duration;
 
-let result = Mosek.solve(&m, &MosekOptions::default()
+let m = Model::<Mosek>::new("model");
+// ...
+let result = m.solve(&MosekOptions::default()
     .time_limit(Duration::from_secs(120))
     .threads(4)
     .mio_tol_rel_gap(1e-4))?;
@@ -446,7 +463,9 @@ oximo = { version = "0.8", features = ["baron"] }
 use oximo::prelude::*;
 use oximo::solvers::Baron;
 
-let result = Baron::new().solve(&m, &BaronOptions::default())?;
+let m = Model::<Baron>::new("model");
+// ...
+let result = m.solve(&BaronOptions::default())?;
 ```
 
 ## GAMS
@@ -469,7 +488,9 @@ oximo = { version = "0.8", features = ["gams"] }
 use oximo::prelude::*;
 use oximo::solvers::Gams;
 
-let result = Gams::new().solve(&m, &GamsOptions::default())?;
+let m = Model::<Gams>::new("model");
+// ...
+let result = m.solve(&GamsOptions::default())?;
 ```
 
 See [`GamsOptions`][GamsOptions] and the per-solver option structs in [`oximo::gams`][gams_mod] (`GamsCplexOptions`, `GamsBaronOptions`, `GamsIpoptOptions`, ...) for tuning the underlying solver.

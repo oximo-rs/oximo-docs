@@ -22,7 +22,7 @@ solver stopped_ from _whether a usable point came back_. That split matters beca
 for example, a run that hits a time limit can still carry a good incumbent.
 
 ```rust
-let result = Highs.solve(&m, &HighsOptions::default())?;
+let result = m.solve(&HighsOptions::default())?;
 
 match result.termination {
     TerminationStatus::Optimal => {

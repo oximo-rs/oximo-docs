@@ -114,7 +114,7 @@ A constraint has a name followed by an algebraic relation. The names make solver
 To query the results, we can use print statements, then close `main`:
 
 ```rust
-    let result = Highs.solve(&m, &HighsOptions::default())?;
+    let result = m.solve(&HighsOptions::default())?;
     println!("objective = {:?}", result.objective());
     println!("x = {:?}", result.value_of(x)?);
     println!("y = {:?}", result.value_of(y)?);
@@ -136,16 +136,18 @@ on them. See [Results](../results/) for status handling and more result queries.
 
 ### Choose the solver
 
-If you installed Clarabel instead of HiGHS, change the solver import and solve
-line in `main.rs`:
+If you installed Clarabel instead of HiGHS, change the solver import, the
+model's type, and the solve line in `main.rs`:
 
 ```rust
 use oximo::solvers::Clarabel;
 
-let result = Clarabel.solve(&m, &ClarabelOptions::default())?;
+let m = Model::<Clarabel>::new("example LP");
+// ...
+let result = m.solve(&ClarabelOptions::default())?;
 ```
 
-Remove `use oximo::solvers::Highs;` and replace the HiGHS solve line with the Clarabel line. All the model declarations stay the same. Both backends implement the same [`Solver`][Solver] interface.
+These replace the corresponding HiGHS lines. The variables, constraints, and objective stay the same. Both backends implement the same [`Solver`][Solver] interface.
 
 ## Next steps
 

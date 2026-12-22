@@ -71,7 +71,7 @@ objective!(m, Max, p1 * x1);
 
 for price in [1.0, 1.6, 2.0] {
     p1.set_param_value(price)?;
-    let result = Highs.solve(&m, &HighsOptions::default())?;
+    let result = m.solve(&HighsOptions::default())?;
     println!("{price} -> {:?}", result.objective());
 }
 ```
@@ -450,7 +450,7 @@ indicator_constraint!(m, shutdown, produce == 0 => quantity == 0.0);
 objective!(m, Max, quantity + 2.0 * produce);
 
 let artifacts = m.reformulate_indicators(IndicatorReformulationOptions::default())?;
-let result = Highs.solve(&m, &HighsOptions::default())?;
+let result = m.solve(&HighsOptions::default())?;
 ```
 
 `Model::reformulate_indicators` changes the model in place without cloning it
@@ -558,7 +558,7 @@ objective!(m, Max, x + 2.0 * y + 3.0 * z);
 // retained as inactive provenance, while binary variables and linear rows are
 // appended to `m`.
 let artifacts = m.reformulate_sos(SosReformulationOptions::default())?;
-let result = Highs.solve(&m, &HighsOptions::default())?;
+let result = m.solve(&HighsOptions::default())?;
 ```
 
 `Model::reformulate_sos` modifies the model in place and returns the generated
