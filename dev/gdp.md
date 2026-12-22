@@ -16,7 +16,7 @@ The optional `oximo-gdp` crate adds GDP modeling to the ordinary `Model`.
 Reformulation converts the logical and conditional components into algebraic
 constraints that a compatible solver can handle. Choose from
 [Big-M and Hull](#reformulations-available). For solving, prefer
-`solver.with_gdp(...).solve(...)`: it reformulates the model and returns results
+`model.with_gdp(...).solve(...)`: it reformulates the model and returns results
 for your declared variables and Hull activations. Use explicit reformulation to
 export or inspect the transformed model, or to create an independent copy.
 
@@ -164,7 +164,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::untyped("unit selection");
+    let model = Model::<Highs>::new("unit selection");
     variable!(model, 0.0 <= flow <= 10.0);
     variable!(model, 0.0 <= cost <= 2.0);
 
@@ -179,9 +179,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let choice = disjunction!(model, unit, [small, large]);
     objective!(model, Max, flow - cost);
 
-    let result = Highs
+    let result = model
         .with_gdp(BigM::default())
-        .solve(&model, &HighsOptions::default())?;
+        .solve(&HighsOptions::default())?;
 
     println!("objective: {:?}", result.objective());
     println!("flow: {:?}", result.value_of(flow)?);
@@ -591,8 +591,9 @@ generated rows.
 
 ```rust
 use oximo::prelude::*;
+use oximo::solvers::Gurobi;
 
-let model = Model::untyped("two disks");
+let model = Model::<Gurobi>::new("two disks");
 variable!(model, -5.0 <= x <= 5.0);
 variable!(model, -5.0 <= w <= 5.0);
 let upper = disjunct!(model, upper, |d| {
@@ -605,9 +606,9 @@ disjunction!(model, [upper, left]);
 objective!(model, Max, x + w);
 
 // Both disks become exact cones with the default Hull.
-let result = Gurobi
+let result = model
     .with_gdp(Hull::default())
-    .solve(&model, &GurobiOptions::default())?;
+    .solve(&GurobiOptions::default())?;
 ```
 
 `HullConeForm` selects how each cone is written:
@@ -679,12 +680,20 @@ in place, calls the backend with its ordinary options, and returns results for
 your declared variables and Hull activations:
 
 ```rust
-let result = Highs
+let result = model
     .with_gdp(Hull::default())
-    .solve(&model, &HighsOptions::default())?;
+    .solve(&HighsOptions::default())?;
 
 println!("flow: {:?}", result.value_of(flow)?);
 ```
+
+This works on a model typed for one backend, such as `Model<Highs>`. For untyped
+models, tuple targets, or a configured solver, call it on the solver instead:
+`Highs.with_gdp(Hull::default()).solve(&model, &options)`. For repeated solves, use
+`model.persistent().with_gdp(Hull::default())`.
+
+The backend checks the generated constraints when solving, not at compile time. If
+it rejects them, the model stays reformulated.
 
 Other generated variables and multipliers for generated rows and cones are
 omitted, including auxiliaries from earlier SOS or indicator reformulations.
@@ -709,9 +718,9 @@ disjunctions. This configuration uses Big-M by default and Hull for `choice`:
 let gdp = GdpReformulationOptions::new(BigM::default())
     .with_method(choice, Hull::default());
 
-let result = Highs
+let result = model
     .with_gdp(gdp)
-    .solve(&model, &HighsOptions::default())?;
+    .solve(&HighsOptions::default())?;
 ```
 
 The same configuration can instead be passed to `model.reformulate_gdp(gdp)`
@@ -738,7 +747,8 @@ model.reformulate_gdp(Hull::default())?;
 let result = Highs.solve(&model, &HighsOptions::default())?;
 ```
 
-To transform an independent copy instead, use `model.to_reformulated_gdp_model(...)`.
+`reformulate_gdp` needs an untyped model. To transform an independent copy of any
+model instead, use `model.to_reformulated_gdp_model(...)`.
 
 ### Planning and expansion limits
 
@@ -1135,7 +1145,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::untyped("nested Hull technology selection");
+    let model = Model::<Highs>::new("nested Hull technology selection");
     variable!(model, 0.0 <= flow <= 8.0);
     boolean_variable!(model, present);
     boolean_variable!(model, absent);
@@ -1149,9 +1159,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     disjunction!(model, [technology[0], technology[1]], parent = present);
     objective!(model, Max, flow);
 
-    let result = Highs
+    let result = model
         .with_gdp(Hull::default())
-        .solve(&model, &HighsOptions::default())?;
+        .solve(&HighsOptions::default())?;
     println!("flow: {:?}", result.value_of(flow)?);
     println!("high-capacity technology: {:?}", result.boolean_value_of(technology[1])?);
     Ok(())
