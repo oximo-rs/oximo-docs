@@ -22,7 +22,7 @@ solver stopped_ from _whether a usable point came back_. That split matters beca
 for example, a run that hits a time limit can still carry a good incumbent.
 
 ```rust
-let result = m.solve(&HighsOptions::default())?;
+let result = Highs.solve(&m, &HighsOptions::default())?;
 
 match result.termination {
     TerminationStatus::Optimal => {
@@ -66,7 +66,7 @@ Always check it before trusting a value.
 | `parameters`               | `ParameterSnapshot`                                         | Parameter values captured for this solve     |
 | `values_of(&var)`          | `Result<iterator, ModelMismatchError>`                      | Every element of an indexed variable         |
 | `dual_of(scalar_handle)`   | `Result<Option<f64>, ModelMismatchError>`                   | Scalar shadow price (continuous models)      |
-| `soc_dual_of(handle)`      | `Result<Option<SocDualRef>, ModelMismatchError>`            | Cone dual vector, when available             |
+| `soc_dual_of(handle)`      | `Result<Option<f64>, ModelMismatchError>`                   | SOC multiplier, when available               |
 | `value_of_matrix(&matrix)` | `Result<Option<SymmetricMatrix<f64>>, ModelMismatchError>`  | Evaluated symmetric matrix at the best point |
 | `psd_dual_of(handle)`      | `Result<Option<&SymmetricMatrix<f64>>, ModelMismatchError>` | PSD cone dual matrix, when available         |
 | `reduced_costs`            | map keyed by `VarId`                                        | Reduced costs (continuous models)            |

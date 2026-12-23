@@ -20,6 +20,9 @@ active design, and **Considering** is an idea we like but have not committed to.
 - [x] **SCIP backend.** Available through `russcip`, with bundled and system
       installation options, mixed-integer nonlinear models, and persistent solves.
       See [Solvers > SCIP](../solvers/#scip).
+- [x] **Persistent solves from the model.** `model.persistent()` reuses the
+      backend model between solves while the model can still be edited.
+      See [Solvers](../solvers/).
 - [ ] **IPOPT backend.** Planned but waiting on support for Windows and a new release of `ipopt-rs`. _(Planned)_
 - [ ] **CPLEX backend.** Planned but waiting on more basic features in `cplex-rs` like QP/MIQP support and duals. See [cplex-rs#7](https://github.com/cplex-rs/cplex-rs/pull/7). _(Planned)_
 - [ ] **Support other versions of MOSEK.** Currently `oximo-mosek` only supports MOSEK 11.2. Support for other versions is planned. _(Planned)_
@@ -27,7 +30,7 @@ active design, and **Considering** is an idea we like but have not committed to.
 ## Modeling
 
 - [x] **SOS constraints.** Scalar and indexed SOS1/SOS2 macros, native backend
-      support, and explicit MILP reformulations. See [SOS constraints](../modeling/#sos-constraints).
+      support, and explicit MILP reformulations. See [SOS constraints](../modeling/#special-ordered-sets-sos-constraints).
 - [x] **Native indicator constraints.** Ergonomic scalar and indexed macros,
       native Gurobi and MOSEK support, and selected GAMS sub-solvers.
 - [x] **Indicator reformulations.** Explicit Big-M reformulations for backends
@@ -40,6 +43,15 @@ active design, and **Considering** is an idea we like but have not committed to.
       their duals. See [Handles and updates](../modeling/#handles-and-updates).
 - [x] **Incremental affine construction.** Reusable affine builders, including
       opt-in compensated summation. See [Incremental affine construction](../modeling/#incremental-affine-construction).
+- [x] **Incremental quadratic construction.** Reusable builders for quadratic
+      coefficients and affine products. See [Incremental quadratic construction](../modeling/#incremental-quadratic-construction).
+- [x] **Weighted sums.** `sum!` combines numeric weights with affine inputs, with
+      explicit control over rounding. See [Weighted sums and rounding](../modeling/#weighted-sums-and-rounding).
+- [x] **Rotated second-order cones.** Write `[x, y] in rotated(u, v)` with
+      `soc_constraint!`. See [Constraints](../modeling/#constraints).
+- [x] **Typed solver targets.** Models typed for one or more backends reject
+      unsupported constructs at compile time.
+      See [Typed and untyped models](../solvers/#typed-and-untyped-models).
 
 ## I/O
 
@@ -52,4 +64,7 @@ active design, and **Considering** is an idea we like but have not committed to.
 - [x] **Generalized Disjunctive Programming (GDP).** Boolean decisions,
       disjunct blocks, logical constraints, nested disjunctions, and Big-M/Hull
       reformulations. See [GDP](../gdp/).
+- [x] **Exact quadratic Hull.** Conic and homogeneous Hull formulations for
+      quadratic rows inside disjuncts, chosen automatically by default.
+      See [Quadratic rows](../gdp/#quadratic-rows).
 - [ ] **Unit-based models.** Create models with unit-based variables and constraints. _(Considering)_

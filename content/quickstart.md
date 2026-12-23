@@ -73,16 +73,18 @@ use oximo::prelude::*;
 use oximo::solvers::Highs;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let m = Model::new("example LP");
+    let m = Model::<Highs>::new("example LP");
 ```
 
-The `prelude` brings in the modeling macros and common types. `Model::new`
-creates an empty model; the `?` in `main` lets errors from solving and querying
-results propagate to the caller.
+The `prelude` brings in the modeling macros and common types.
+`Model::<Highs>::new` creates an empty model for HiGHS, so the compiler rejects
+anything HiGHS cannot solve; see [typed and untyped models](../solvers/#typed-and-untyped-models).
+The `?` in `main` lets errors from solving and querying results propagate to the
+caller.
 
 ## 4. Declare decision variables
 
-To create the variables, add these lines inside `main`, after `Model::new`:
+To create the variables, add these lines inside `main`, after `Model::<Highs>::new`:
 
 ```rust
     variable!(m, x >= 0.0);
@@ -112,7 +114,7 @@ A constraint has a name followed by an algebraic relation. The names make solver
 To query the results, we can use print statements, then close `main`:
 
 ```rust
-    let result = Highs.solve(&m, &HighsOptions::default())?;
+    let result = m.solve(&HighsOptions::default())?;
     println!("objective = {:?}", result.objective());
     println!("x = {:?}", result.value_of(x)?);
     println!("y = {:?}", result.value_of(y)?);
@@ -134,16 +136,18 @@ on them. See [Results](../results/) for status handling and more result queries.
 
 ### Choose the solver
 
-If you installed Clarabel instead of HiGHS, change the solver import and solve
-line in `main.rs`:
+If you installed Clarabel instead of HiGHS, change the solver import, the
+model's type, and the solve line in `main.rs`:
 
 ```rust
 use oximo::solvers::Clarabel;
 
-let result = Clarabel.solve(&m, &ClarabelOptions::default())?;
+let m = Model::<Clarabel>::new("example LP");
+// ...
+let result = m.solve(&ClarabelOptions::default())?;
 ```
 
-Remove `use oximo::solvers::Highs;` and replace the HiGHS solve line with the Clarabel line. All the model declarations stay the same. Both backends implement the same [`Solver`][Solver] interface.
+These replace the corresponding HiGHS lines. The variables, constraints, and objective stay the same. Both backends implement the same [`Solver`][Solver] interface.
 
 ## Next steps
 

@@ -6,10 +6,33 @@ weight = 4
 
 oximo is solver-agnostic, and provides a variety of backends to solve your optimization models.
 
-Every backend implements the same [`Solver`][Solver] trait, so swapping engines is a one-line change. The general pattern is:
+Every backend implements the same [`Solver`][Solver] trait, so swapping engines is easy. The general pattern is:
 
 ```rust
-let result = Backend.solve(&model, &BackendOptions::default())?;
+let model = Model::<Backend>::new("name");
+// ...
+let result = model.solve(&BackendOptions::default())?;
+```
+
+This solves with the backend the model is typed for. You can also call `solve` on
+a solver, `Backend.solve(&model, &options)`.
+
+To solve a model repeatedly, use a persistent handle. It reuses the backend model
+between solves, and the model can still be edited:
+
+```rust
+let mut solver = model.persistent();
+let first = solver.solve(&options)?;
+price.set_param_value(2.0)?;
+let second = solver.solve(&options)?;
+```
+
+`model.persistent()` starts from a default solver. To use a configured one, bind
+its handle to the model:
+
+```rust
+let scip = Scip::new().with_plugins(register_plugins);
+let mut solver = PersistentModel::new(&model, scip.persistent());
 ```
 
 `result` is a [`SolverResult`][SolverResult], the same struct regardless of backend.
@@ -23,26 +46,104 @@ for queries using saved or current parameter values.
 
 ## Choosing a backend
 
-To determine what backend to use, consider what each backend _solves_ (by model kind) and what it _costs and offers_ (license, install, diagnostics). Each backend's Cargo feature flag is named in its own section below.
+Choose a backend by considering the problem types it supports and the trade-offs it involves, including licensing, installation
+requirements, and available diagnostics.
+Each backend's section below lists the corresponding Cargo feature flag.
 
-### Model kind support
+### What each backend solves
 
-Each row summarizes the backend's coverage of [`ModelKind`][ModelKind]. This is a broad classification; [validate the complete model](#checking-model-compatibility) for data and option restrictions:
+In oximo, every constraint, variable domain, and objective is represented as a _function-in-set_ pair.
+For example, `ScalarAffine` in `LessThan` represents a linear inequality, `SingleVariable` in `Integer`
+represents an integer variable, `ScalarQuadratic` in `ObjectiveSet` represents a quadratic objective,
+and `VectorAffine` in `SecondOrderCone` represents a second-order cone constraint created with `soc_constraint!`.
 
-| Backend                |  LP   | MILP  |  QP   | MIQP  |  QCP  | MIQCP | SOCP  | MISOCP |  SDP   | MISDP |  NLP  | MINLP |
-| ---------------------- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :----: | :----: | :---: | :---: | :---: |
-| [`Highs`][Highs]       | **✓** | **✓** | **✓** |   —   |   —   |   —   |   —   |   —    |   —    |   —   |   —   |   —   |
-| [`Clarabel`][Clarabel] | **✓** |   —   | **✓** |   —   |   —   |   —   | **✓** |   —    | **✓**¹ |   —   |   —   |   —   |
-| [`Pounce`][Pounce]     | **✓** |   —   | **✓** |   —   | **✓** |   —   | **✓** |   —    |   —    |   —   | **✓** |   —   |
-| [`Scip`][Scip]         | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓**  |   —    |   —   | **✓** | **✓** |
-| [`Gurobi`][Gurobi]     | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓**  |   —    |   —   | **✓** | **✓** |
-| [`Mosek`][Mosek]       | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓**  | **✓**  |   —   |   —   |   —   |
-| [`Baron`][Baron]       | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓**  |   —    |   —   | **✓** | **✓** |
-| [`Gams`][Gams]         | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓** | **✓**  |   —    |   —   | **✓** | **✓** |
+Each table cell describes how the backend handles the corresponding pair:
 
-The GAMS adapter accepts every model kind at the oximo layer, but actual support depends on the selected sub-solver. Choose one that handles the kind you emit.
+- **✓**: The backend supports the pair natively.
+- **✓¹**: Supported natively if `ConeRepresentable`: the quadratic constraint must be
+recognized as a second-order cone. The condition is checked at solve time.
+- **✓²**: Supported natively if `SelectedConfiguration`: the selected sub-solver or algorithm
+must support the pair. The condition is checked at solve time.
+- **R**: Supported after applying a reformulation before solving: `reformulate_sos` (`SosBinary`)
+for `Sos1` and `Sos2`, and `reformulate_indicators` (`IndicatorBigM`) for `Indicator`.
+- **—**: The backend does not support the pair.
 
-**¹** Clarabel requires an [SDP feature and BLAS/LAPACK provider](../installation/#clarabel-sdp).
+<div class="support-matrix">
+
+| Function          | Set                                        | [Highs][Highs] | [Clarabel][Clarabel] | [Scip][Scip] | [Gurobi][Gurobi] | [Mosek][Mosek] | [Baron][Baron] | [Pounce][Pounce] | [Gams][Gams] |
+| ----------------- | ------------------------------------------ | :------------: | :------------------: | :----------: | :--------------: | :------------: | :------------: | :--------------: | :----------: |
+| `SingleVariable`  | `Integer`                                  |       ✓        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        —         |      ✓       |
+| `SingleVariable`  | `Binary`                                   |       ✓        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        —         |      ✓       |
+| `SingleVariable`  | `SemiContinuous`                           |       ✓        |          —           |      ✓       |        ✓         |       —        |       —        |        —         |      ✓       |
+| `SingleVariable`  | `SemiInteger`                              |       ✓        |          —           |      ✓       |        ✓         |       —        |       —        |        —         |      ✓       |
+| `ScalarAffine`    | `LessThan`                                 |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `GreaterThan`                              |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `EqualTo`                                  |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `Interval`                                 |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarAffine`    | `ObjectiveSet`                             |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `LessThan`                                 |       —        |          ✓¹          |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `GreaterThan`                              |       —        |          ✓¹          |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `EqualTo`                                  |       —        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `Interval`                                 |       —        |          —           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarQuadratic` | `ObjectiveSet`                             |       ✓        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `LessThan`                                 |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `GreaterThan`                              |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `EqualTo`                                  |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `Interval`                                 |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `ScalarNonlinear` | `ObjectiveSet`                             |       —        |          —           |      ✓       |        ✓         |       —        |       ✓        |        ✓         |      ✓       |
+| `VectorAffine`    | `SecondOrderCone`                          |       —        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓²        |      ✓       |
+| `VectorAffine`    | <code>Rotated<wbr>SecondOrderCone</code>   |       —        |          ✓           |      ✓       |        ✓         |       ✓        |       ✓        |        ✓²        |      ✓       |
+| `SymmetricAffine` | <code>Positive<wbr>SemidefiniteCone</code> |       —        |          —           |      —       |        —         |       ✓        |       —        |        —         |      —       |
+| `VariableVector`  | `Sos1`                                     |       R        |          —           |      ✓       |        ✓         |       R        |       R        |        —         |      ✓       |
+| `VariableVector`  | `Sos2`                                     |       R        |          —           |      ✓       |        ✓         |       R        |       R        |        —         |      ✓       |
+| `Indicator`       | `IndicatorSet`                             |       R        |          —           |      ✓       |        ✓         |       ✓        |       R        |        —         |    ✓² / R    |
+
+</div>
+
+GAMS and POUNCE report the union of supported pairs across all configurations.
+The selected sub-solver or algorithm may support a narrower subset at solve time.
+Clarabel also supports `SymmetricAffine` in `PositiveSemidefiniteCone` when built
+with its [SDP feature and BLAS/LAPACK provider](../installation/#clarabel-sdp).
+
+Expression operators and rules about combining pairs differ by backend:
+
+- [`Highs`][Highs]: all operators. Rejects: HiGHS does not solve quadratic objectives with discrete variables.
+- [`Clarabel`][Clarabel]: all operators.
+- [`Scip`][Scip]: all operators except `cbrt`, `exp2`, `expm1`, `log2`, `log10`, `log1p`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `variable-exponent pow`, `atan2`, `min`, `max`, `floor`, `ceil`, `trunc`, `round`, `frac`, `entropy`, `normcdf`, `mod`, `signpower`, `centropy`.
+- [`Gurobi`][Gurobi]: all operators except `cbrt`, `expm1`, `log1p`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `atan2`, `floor`, `ceil`, `trunc`, `round`, `frac`, `entropy`, `normcdf`, `mod`, `signpower`, `centropy`.
+- [`Mosek`][Mosek]: all operators. Rejects: MOSEK PSD models require continuous variables, an affine objective, affine or conic rows, and no indicators.
+- [`Baron`][Baron]: all operators except `cbrt`, `expm1`, `log2`, `log1p`, `tan`, `asin`, `acos`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `atan2`.
+- [`Pounce`][Pounce]: all operators except `floor`, `ceil`, `trunc`, `round`, `frac`, `mod`.
+- [`Gams`][Gams]: all operators except `cbrt`, `expm1`, `log1p`, `asinh`, `acosh`, `atanh`.
+
+### Typed and untyped models
+
+`Model::<Highs>::new(..)` creates a model for one backend. Adding a construct
+the backend cannot solve is a compile error at the line that adds it, so a
+second-order cone on a `Model<Highs>` does not compile:
+
+```rust
+let m = Model::<Highs>::new("lp");
+variable!(m, x);
+variable!(m, t);
+soc_constraint!(m, cone, [x] <= t); // error: HiGHS cannot solve this pair
+```
+
+- A tuple target, `Model::<(Highs, Gurobi)>::new(..)`, accepts only what every
+  member solves, and can be solved by each of them.
+- **✓¹**, **✓²**, and **R** cells compile, and are checked when solving: an
+  unreformulated indicator on a `Model<Highs>` returns an error naming
+  `reformulate_indicators`.
+- Constraints generated by `with_gdp` depend on the disjuncts, so they are also
+  checked when solving.
+- `Model::untyped(..)` accepts everything and checks the model when solving.
+  Models read from files are untyped.
+- `model.retarget::<Highs>()` checks an untyped model and returns it typed, or
+  returns the model with a report of what HiGHS cannot solve.
+  `model.into_untyped()` goes back.
+
+Typed or not, every solve checks the complete model against the backend and
+its options before translating it.
 
 ### Requirements & capabilities
 
@@ -84,33 +185,26 @@ depend on the [selected provider](../installation/#clarabel-sdp).
 
 ### Checking model compatibility
 
-Use `validate_model` with the options you intend to solve with. It checks the
-complete combination of constraints, objective, and variable domains, including
-backend restrictions that a `ModelKind` alone cannot express:
+A typed model rules out unsupported constructs while you build it. Conditions,
+operators, combination rules, and options are checked when solving. To check
+them before solving, call `validate_model` with the options you intend to
+solve with:
 
 ```rust
+let m = Model::<Highs>::new("validated");
+
+// ...
 let mut solver = Highs;
 let options = HighsOptions::default();
+
 let validation = solver.validate_model(&m, &options);
 for diagnostic in &validation.errors {
     eprintln!("{}: {}", diagnostic.location(), diagnostic.reason);
 }
+
 validation.into_result()?;
 let result = solver.solve(&m, &options)?;
 ```
-
-Validation uses the complete model structure, selected options, and actual
-function data.
-
-Individual support does not establish that constructs can be combined: HiGHS
-accepts integer linear models and continuous quadratic objectives separately,
-but rejects MIQP.
-
-| `Capability`                 | Meaning                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `Native`                     | The backend implements the interface; whole-model and data checks still apply.        |
-| `Unsupported`                | The query found no supported interface.                                               |
-| `RequiresValidation(reason)` | The signature alone is insufficient; actual function data or options must be checked. |
 
 ## HiGHS
 
@@ -123,7 +217,9 @@ use oximo::prelude::*;
 use oximo::solvers::Highs;
 use std::time::Duration;
 
-let result = Highs.solve(&m, &HighsOptions::default()
+let m = Model::<Highs>::new("model");
+// ...
+let result = m.solve(&HighsOptions::default()
     .time_limit(Duration::from_secs(60))
     .threads(4)
     .mip_gap(0.01)
@@ -151,7 +247,9 @@ and handles continuous LP, QP (convex quadratic objectives), and SOCP models.
 use oximo::prelude::*;
 use oximo::solvers::Clarabel;
 
-let result = Clarabel.solve(&m, &ClarabelOptions::default())?;
+let m = Model::<Clarabel>::new("model");
+// ...
+let result = m.solve(&ClarabelOptions::default())?;
 ```
 
 ### Semidefinite models
@@ -180,7 +278,9 @@ Primal and PSD dual matrices are available through the
 use oximo::prelude::*;
 use oximo::pounce::{Pounce, PounceOptions, PounceSolverSelection};
 
-let result = Pounce.solve(&m, &PounceOptions::default())?;
+let m = Model::<Pounce>::new("model");
+// ...
+let result = m.solve(&PounceOptions::default())?;
 ```
 
 ### Derivatives
@@ -242,7 +342,7 @@ binaries at build time:
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["scip"] }
+oximo = { version = "0.9", features = ["scip"] }
 ```
 
 ```rust
@@ -250,7 +350,9 @@ use oximo::prelude::*;
 use oximo::solvers::Scip;
 use oximo::ScipOptions;
 
-let result = Scip::new().solve(&m, &ScipOptions::default()
+let m = Model::<Scip>::new("model");
+// ...
+let result = m.solve(&ScipOptions::default()
     .mip_gap(0.01)
     .node_limit(10_000))?;
 ```
@@ -286,11 +388,11 @@ with concurrent solving.
 Set `GUROBI_HOME` to the installation directory before building and make sure a
 Gurobi license is active.
 
-> Note: Only Gurobi v13 and later are supported.
+> Note: Only Gurobi v14 and later are supported.
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["gurobi"] }
+oximo = { version = "0.9", features = ["gurobi"] }
 ```
 
 ```rust
@@ -298,7 +400,9 @@ use oximo::prelude::*;
 use oximo::solvers::Gurobi;
 use std::time::Duration;
 
-let result = Gurobi.solve(&m, &GurobiOptions::default()
+let m = Model::<Gurobi>::new("model");
+// ...
+let result = m.solve(&GurobiOptions::default()
     .time_limit(Duration::from_secs(120))
     .mip_focus(1)
     .seed(101))?;
@@ -330,7 +434,7 @@ Only MOSEK 11.2 is currently supported.
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["mosek"] }
+oximo = { version = "0.9", features = ["mosek"] }
 ```
 
 ```rust
@@ -338,7 +442,9 @@ use oximo::prelude::*;
 use oximo::solvers::Mosek;
 use std::time::Duration;
 
-let result = Mosek.solve(&m, &MosekOptions::default()
+let m = Model::<Mosek>::new("model");
+// ...
+let result = m.solve(&MosekOptions::default()
     .time_limit(Duration::from_secs(120))
     .threads(4)
     .mio_tol_rel_gap(1e-4))?;
@@ -363,21 +469,23 @@ parameter-only changes. Primal and PSD dual matrices use the same
 ## BARON
 
 [`Baron`][Baron] is a global solver for LP/MILP/QP/MIQP/QCP/MIQCP/SOCP/MISOCP/
-NLP/MINLP models. The oximo adapter supports all of these model kinds and
+NLP/MINLP models. The oximo adapter supports all of these problem types and
 translates explicit second-order cones to BARON's quadratic constraint
 representation. It requires the `baron` feature, a licensed BARON installation
 on `PATH`, and exchanges model and result files with the external executable.
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["baron"] }
+oximo = { version = "0.9", features = ["baron"] }
 ```
 
 ```rust
 use oximo::prelude::*;
 use oximo::solvers::Baron;
 
-let result = Baron::new().solve(&m, &BaronOptions::default())?;
+let m = Model::<Baron>::new("model");
+// ...
+let result = m.solve(&BaronOptions::default())?;
 ```
 
 ## GAMS
@@ -393,22 +501,25 @@ indicator handling is sub-solver-specific.
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["gams"] }
+oximo = { version = "0.9", features = ["gams"] }
 ```
 
 ```rust
 use oximo::prelude::*;
 use oximo::solvers::Gams;
 
-let result = Gams::new().solve(&m, &GamsOptions::default())?;
+let m = Model::<Gams>::new("model");
+// ...
+let result = m.solve(&GamsOptions::default())?;
 ```
 
 See [`GamsOptions`][GamsOptions] and the per-solver option structs in [`oximo::gams`][gams_mod] (`GamsCplexOptions`, `GamsBaronOptions`, `GamsIpoptOptions`, ...) for tuning the underlying solver.
 
 ## Nonlinear operators
 
-A solver accepting `NLP` or `MINLP` does not imply that a backend can represent every
-nonlinear expression. oximo validates the expressions before solving
+A backend accepting nonlinear rows does not imply that it can represent every
+nonlinear expression; the [operator list](#what-each-backend-solves) above shows
+which ones each backend excludes. oximo validates the expressions before solving
 and returns [`SolverError::UnsupportedNonlinearOperator`][SolverError] when a
 translation is unavailable.
 
@@ -422,7 +533,6 @@ translation is unavailable.
 [SolverResult]: https://docs.rs/oximo/latest/oximo/prelude/struct.SolverResult.html
 [SolverError]: https://docs.rs/oximo/latest/oximo/prelude/enum.SolverError.html
 [Model]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html
-[ModelKind]: https://docs.rs/oximo/latest/oximo/prelude/enum.ModelKind.html
 [Highs]: https://docs.rs/oximo/latest/oximo/solvers/struct.Highs.html
 [HighsOptions]: https://docs.rs/oximo/latest/oximo/prelude/struct.HighsOptions.html
 [HighsMethod]: https://docs.rs/oximo/latest/oximo/prelude/enum.HighsMethod.html

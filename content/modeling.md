@@ -12,6 +12,11 @@ You write models using declarative macros that mirror algebraic notation, set al
 
 Everything on this page is re-exported from [`oximo::prelude`][prelude].
 
+A model is created for the backend that will solve it: `Model::<Highs>::new("name")`.
+The compiler then rejects any constraint or variable domain that backend cannot
+solve, at the line that adds it. Use `Model::untyped("name")` to check only when
+solving. See [typed and untyped models](../solvers/#typed-and-untyped-models).
+
 ## Variables
 
 Variables are the quantities a solver may choose. [`variable!`][variable]
@@ -21,8 +26,9 @@ you'd write them on paper.
 
 ```rust
 use oximo::prelude::*;
+use oximo::solvers::Highs;
 
-let m = Model::new("my_model");
+let m = Model::<Highs>::new("my_model");
 
 variable!(m, x >= 0.0);                 // continuous, x ≥ 0
 variable!(m, 0.0 <= y <= 10.0);         // continuous, 0 ≤ y ≤ 10
@@ -65,12 +71,12 @@ objective!(m, Max, p1 * x1);
 
 for price in [1.0, 1.6, 2.0] {
     p1.set_param_value(price)?;
-    let result = Highs.solve(&m, &HighsOptions::default())?;
+    let result = m.solve(&HighsOptions::default())?;
     println!("{price} -> {:?}", result.objective());
 }
 ```
 
-A parameter times a variable stays linear, so the model kind is unchanged by re-binding.
+A parameter times a variable stays linear, so re-binding a parameter never changes what the model contains.
 Re-binding returns a `ModelError` when the write is invalid, for example a
 non-finite value or a bound-ordering conflict, and leaves the previous value in
 place.
@@ -120,7 +126,7 @@ it like `x[seattle,nyc]`. Bounds apply uniformly by default. A multi-index
 family ranges over a Cartesian product.
 
 ```rust
-let m = Model::new("transport");
+let m = Model::<Highs>::new("transport");
 
 variable!(m, x[r in routes] >= 0.0);        // one var per route
 variable!(m, y[k in items] >= 0.0, Int);    // integer family
@@ -128,7 +134,7 @@ variable!(m, z[a in rows, b in cols], Bin); // multi-index (Cartesian product)
 
 // Scalar lookup: any type that converts to IndexKey works.
 let e1 = x[("seattle", "nyc")];
-let e2 = z[a, b];
+let e2 = z[(a, b)];
 
 // Per-key bounds may reference the index, including a per-key parameter.
 variable!(m, 0.0 <= w[(p, q) in routes] <= capacity_for(&p, &q));
@@ -137,8 +143,6 @@ variable!(m, v[k in items], lb = 0.0, ub = cap[k]);
 // Filtered family: keep only matching keys (no trivial elements built).
 variable!(m, d[(i, j) in rc if i == j] >= 0.0);
 ```
-
-`x[key]` returns the [`Expr`][Expr] for that element, ready to drop into a constraint or objective.
 
 ## Expressions
 
@@ -149,12 +153,31 @@ let lhs = x + 2.0 * y - 3.0 * z;
 let rhs = 4.0 * x + 5.0;
 ```
 
-Expressions carry a degree in their Rust type: constant, affine, quadratic,
-nonlinear, or dynamic. For example, `x.square()` and `x * x` are statically
-quadratic, while `x.powi(n)` has a dynamic degree because `n` is a runtime value.
-Use `expr.try_affine()?` or `expr.try_quadratic()?` when an API requires a checked
-narrower degree. Use `expr.erase()` when a collection needs to hold expressions
-of different degrees.
+### Ownership and reuse
+
+The `variable!` and `param!` macros bind reusable `Copy` identities,
+`VariableHandle` and `ParameterHandle`. Expressions such as `p * x * x + x`
+work directly, both inside and outside modeling macros.
+
+Arithmetic produces non-`Copy` computed expressions. Borrow a computed
+expression to reuse it, or pass it by value to consume it:
+
+```rust
+let m = Model::<Highs>::new("expression ownership");
+variable!(m, x);
+variable!(m, y);
+
+let e = x + y;
+let a = &e + x; // reuse e
+let b = e + y;  // consume e
+objective!(m, Min, &a + b);
+constraint!(m, cap, a <= 5.0);
+```
+
+The same rule applies when passing a computed expression directly to a macro:
+`objective!(m, Min, &e)` shares it, while `objective!(m, Min, e)` consumes it.
+
+Cloning a computed expression shares its node and does not copying its expression graph.
 
 ## Aggregating over sets
 
@@ -183,6 +206,15 @@ The explicit `sum!(model, ...)` form also ensures that every selected term
 belongs to that model. An unanchored standalone sum still needs at least one
 term, because it has no model-owned expression context from which to construct
 the empty result.
+
+Borrow stored computed terms when a comprehension reuses them. Filtered and
+unfiltered sums accept the same owned or borrowed inputs:
+
+```rust
+let terms = [x + 1.0, x + 2.0];
+let total = sum!(m, &terms[i] for i in 0..2);
+let filtered = sum!(m, &terms[i] for i in 0..2 if i != 0);
+```
 
 ```rust
 // Single sum: sum over i in items of weights[i] * x[i]
@@ -215,19 +247,40 @@ constraint!(m, balance, x - y == 0.0);
 constraint!(m, band, 1.0 <= x + y <= 10.0); // two-sided range -> one constraint
 ```
 
-For SOC constraints, use the [`soc_constraint!`][soc_constraint] macro.
+For SOC constraints, use the [`soc_constraint!`][soc_constraint] macro. Write
+`[terms] <= t` for the standard cone `||terms||_2 <= t`, or
+`[terms] in rotated(u, v)` for the rotated cone `||terms||_2^2 <= 2*u*v` with
+`u, v >= 0`:
+
+```rust
+soc_constraint!(m, disk, [x, y] <= t);                // ||(x, y)|| <= t
+soc_constraint!(m, rotated, [x, y] in rotated(u, v)); // x^2 + y^2 <= 2*u*v
+```
+
+Both heads of a rotated cone are affine expressions or plain numbers, such as
+`rotated(t, 1.0)`. The cone itself requires them to be nonnegative, so you do not
+declare separate sign constraints.
+
+A quadratic constraint written with `constraint!` is also treated as a cone
+when it has one of these exact shapes, written with either `<=` or `>=`:
+
+- `sum p_i x_i^2 <= n t^2` with `t >= 0` (standard cone), or
+- `sum p_i x_i^2 <= c u v` with `u, v >= 0` (rotated cone),
+
+where every `p_i`, `n` and `c` is positive and there are no linear terms or
+constants.
 
 SOC components and bounds, PSD matrix entries, and indicator consequents must
 have constant or affine Rust types. Narrow dynamic expressions explicitly with
-`try_affine()` before passing them to these constructors:
+`as_affine()` before passing them to these constructors:
 
 ```rust
-let m = Model::new("checked affine input");
+let m = Model::<Clarabel>::new("checked affine input");
 
 variable!(m, x);
 variable!(m, t >= 0.0);
 
-let component = x.powi(1).try_affine().expect("component must be affine");
+let component = x.powi(1).as_affine().expect("component must be affine");
 soc_constraint!(m, [component] <= t);
 ```
 
@@ -289,7 +342,7 @@ impose positivity or bounds.
 
 ### Symmetric matrices
 
-`symmetric_variable!(m, X[n])` returns a `SymmetricMatrix<Expr<Affine>>` with
+`symmetric_variable!(m, X[n])` returns a `SymmetricMatrix<VariableHandle<'_>>` with
 `n * (n + 1) / 2` independent variables. Mirrored entries refer to the same
 variable. Use `X[(i, j)]` in Rust expressions, while modeling macros also accept
 the `X[i, j]` notation. The side dimension must be positive.
@@ -380,15 +433,16 @@ indicator_constraint!(
 
 Gurobi, MOSEK, and SCIP consume indicators natively. GAMS supports them when an
 explicit COPT, CPLEX, Gurobi, SCIP, or Xpress sub-solver is selected. Other
-backends return `SolverError::UnsupportedIndicator` while active indicators
-remain in the model. To use one of those backends, explicitly replace the
-indicators with linear Big-M rows:
+backends, such as HiGHS, accept indicators on a typed model, but solving returns
+an error naming `reformulate_indicators` while active indicators remain. oximo
+never changes the formulation implicitly; explicitly replace the indicators
+with linear Big-M rows:
 
 ```rust
 use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
-let m = Model::new("reformulated_indicators");
+let m = Model::<Highs>::new("reformulated_indicators");
 variable!(m, produce, Binary);
 variable!(m, 0.0 <= quantity <= 10.0);
 indicator_constraint!(m, capacity, produce == 1 => quantity <= 7.0);
@@ -396,7 +450,7 @@ indicator_constraint!(m, shutdown, produce == 0 => quantity == 0.0);
 objective!(m, Max, quantity + 2.0 * produce);
 
 let artifacts = m.reformulate_indicators(IndicatorReformulationOptions::default())?;
-let result = Highs.solve(&m, &HighsOptions::default())?;
+let result = m.solve(&HighsOptions::default())?;
 ```
 
 `Model::reformulate_indicators` changes the model in place without cloning it
@@ -484,16 +538,16 @@ Use `Model::add_sos_constraint` instead when supplying explicit weights from a
 runtime iterator.
 
 Backends with native SOS support, such as Gurobi and SCIP, consume these constraints
-directly. Other backends reject a model while it still contains active SOS
-constraints. oximo never changes the formulation implicitly, but you can
-explicitly replace every active SOS with a portable MILP formulation before
-using a backend such as HiGHS:
+directly. Other backends, such as HiGHS, accept SOS constraints on a typed
+model, but solving returns an error naming `reformulate_sos` while active SOS
+constraints remain. oximo never changes the formulation implicitly, but you can
+explicitly replace every active SOS with a portable MILP formulation:
 
 ```rust
 use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
-let m = Model::new("reformulated_sos");
+let m = Model::<Highs>::new("reformulated_sos");
 variable!(m, 0.0 <= x <= 10.0);
 variable!(m, 0.0 <= y <= 10.0);
 variable!(m, 0.0 <= z <= 10.0);
@@ -504,12 +558,13 @@ objective!(m, Max, x + 2.0 * y + 3.0 * z);
 // retained as inactive provenance, while binary variables and linear rows are
 // appended to `m`.
 let artifacts = m.reformulate_sos(SosReformulationOptions::default())?;
-let result = Highs.solve(&m, &HighsOptions::default())?;
+let result = m.solve(&HighsOptions::default())?;
 ```
 
 `Model::reformulate_sos` modifies the model in place and returns the generated
-variable and constraint IDs. To retain the native-SOS model—for example, to
-solve it with Gurobi as well—produce an independent transformed model instead:
+variable and constraint IDs. To keep the native-SOS model, for example to also
+solve it with Gurobi on a `Model<(Highs, Gurobi)>`, produce an independent
+transformed model instead:
 
 ```rust
 let reformulated = m.to_reformulated_sos_model(SosReformulationOptions::default())?;
@@ -598,16 +653,18 @@ linear terms and indexed aggregations. [`Expr`][Expr] provides:
   `asin`, `acos`, and `atan`,
 - hyperbolic and inverse-hyperbolic functions: `sinh`, `cosh`, `tanh`,
   `asinh`, `acosh`, and `atanh`,
+- rounding: `floor`, `ceil`, `trunc`, `round`, `fract`, and `%`/`modulo`,
+- `entropy`, `norm_cdf`, `signpow`, and `centropy`,
 - binary `atan2`, `min`, and `max`.
 
 ```rust
 // Rosenbrock NLP
 objective!(m1, Min, (1.0 - x).powi(2) + 100.0 * (y - x.powi(2)).powi(2));
 
-// Quadratic expression (this disk may be recognized as a second-order cone)
+// Quadratic constraint (QCP)
 constraint!(m2, disk, x.square() + y.square() <= 1.0);
 
-// Second-order cone ||(x, y)|| <= t (model kind: SOCP)
+// Second-order cone ||(x, y)|| <= t (SOCP)
 soc_constraint!(m3, cone, [x, y] <= t);
 
 // Transcendental utility (MINLP when any variable is integer/binary)
@@ -617,10 +674,26 @@ objective!(m4, Max, sum!(u[i] * (1.0 + w[i] * x[i]).log() for i in items));
 constraint!(m5, response, x.exp() + y.tanh() <= x.max(y) + 3.0);
 ```
 
-Check the inferred [`ModelKind`][ModelKind] with [`Model::kind()`][Model]. It
-summarizes the built-in algebraic and conic views. Use
-[`validate_model`](../solvers/#checking-model-compatibility) to check whether the
-chosen backend accepts the complete model, its declared pairs, and options.
+Each model must be typed for a backend that solves what it contains, for example
+`Model<Scip>` for the nonlinear and quadratic rows and `Model<Clarabel>` for the
+cone; HiGHS rejects all three at compile time. `m.signature()` summarizes what a
+model contains; see [checking the model structure](../debugging/#checking-the-model-structure).
+Use [`validate_model`](../solvers/#checking-model-compatibility) to check the
+complete model and options before solving.
+
+### Preserving factors during nonlinear evaluation
+
+Numeric polynomial compaction can change floating-point rounding. Expanding a
+square with a large offset can lose a small residual through cancellation,
+which can also change the domain of an enclosing logarithm or reciprocal.
+Use `square_factored()` or `mul_factored(rhs)` when evaluation should retain the
+original factors:
+
+```rust
+let delta = x - 100_000_000.0;
+let response = delta.square_factored().ln();
+objective!(m, Min, response);
+```
 
 ## Incremental affine construction
 
@@ -632,7 +705,7 @@ constant) from the same model.
 ```rust
 use oximo::prelude::*;
 
-let m = Model::new("incremental terms");
+let m = Model::<Highs>::new("incremental terms");
 variable!(m, x[i in 0..3]);
 
 let mut builder = m.affine_builder();
@@ -659,6 +732,51 @@ ordinary floating-point accumulation gives `0`. Compensated summation is
 explicit and uses additional arithmetic and scratch storage. It cannot recover
 rounding already present in an input expression.
 
+### Weighted sums and rounding
+
+`sum!` automatically combines `f64` or `i32` weights with constant or affine
+inputs. This can change floating-point rounding. Add `unfused:` to disable
+automatic fusion:
+
+```rust
+let total = sum!(m, weights[i] * x[i] for i in 0..n);
+let unfused = sum!(m, unfused: weights[i] * x[i] for i in 0..n);
+```
+
+`unfused:` also applies to nested sums. Ordinary operator simplifications and
+explicit `weighted_term` inputs remain active.
+
+Generic code may skip automatic fusion and produce different rounding. Use
+`weighted_term(weight, input)` to request builder accumulation explicitly:
+
+```rust
+let total = sum!(m, weighted_term(weights[i], &terms[i]) for i in 0..n);
+```
+
+## Incremental quadratic construction
+
+Use `model.quadratic_builder()` when numeric quadratic coefficients or affine
+products arrive incrementally. Adding terms writes no intermediate expression
+nodes:
+
+```rust
+let m = Model::<Scip>::new("quadratic coefficients");
+variable!(m, x);
+variable!(m, y);
+
+let mut builder = m.quadratic_builder();
+builder.add_product(3.0, x, x)?;
+builder.add_product(2.0, x, y)?;
+builder.add_term(-4.0, x)?;
+builder.add_constant(5.0)?;
+let quadratic = builder.build(); // 3*x*x + 2*x*y - 4*x + 5
+objective!(m, Min, quadratic);
+
+builder.add_product(1.0, y, y)?;
+let next = builder.build(); // only y*y; the previous build reset pending terms
+constraint!(m, bound, next <= 9.0);
+```
+
 ## Next steps
 
 - [Solvers](../solvers/): pick a backend, set options, read the solution
@@ -667,7 +785,6 @@ rounding already present in an input expression.
 
 [prelude]: https://docs.rs/oximo/latest/oximo/prelude/index.html
 [Model]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html
-[ModelKind]: https://docs.rs/oximo/latest/oximo/prelude/enum.ModelKind.html
 [Set]: https://docs.rs/oximo/latest/oximo/prelude/struct.Set.html
 [Expr]: https://docs.rs/oximo/latest/oximo/prelude/struct.Expr.html
 [dot]: https://docs.rs/oximo/latest/oximo/prelude/fn.dot.html

@@ -11,7 +11,7 @@ Macros that generate families of constraints are convenient right up until the m
 You can print the complete model as a readable algebra block to the console with `println!("{m}");`.
 
 ```rust
-let m = Model::<Highs>::new("diet");
+let m = Model::new("diet");
 variable!(m, x >= 0.0);
 variable!(m, y >= 0.0);
 constraint!(m, c1, x + 2.0 * y <= 14.0);
@@ -22,8 +22,8 @@ println!("{m}");
 ```
 
 ```txt
-Model 'diet'
-minimize 3 x + 4 y
+Model 'diet' (LP)
+min 3 x + 4 y
 s.t.
   c1: x + 2 y <= 14
   c2: 3 x - y >= 0
@@ -32,12 +32,13 @@ vars
   y >= 0
 ```
 
-To check the model's structure, see
-[checking the model structure](#checking-the-model-structure).
+The header carries the inferred [`ModelKind`][ModelKind], which helps check the
+model's algebraic structure. Backend compatibility also depends on the complete
+model and options; see [validation](../solvers/#checking-model-compatibility).
 Ranges, cones, and domains all render in the algebraic form you wrote:
 
 ```txt
-maximize x + y
+max x + y
   band: 1 <= x + t <= 4
   disk: ||x, t|| <= x + 1
   0 <= y <= 1, binary
@@ -90,34 +91,42 @@ A printed model resolves [parameters](../modeling/#parameters) to whatever they'
 param!(m, price = 4.0);
 objective!(m, Min, price * x);
 
-println!("{m}"); // minimize 4 x   ... params: price = 4
+println!("{m}"); // min 4 x   ... params: price = 4
 
 m.set_param(price, 7.5)?;
-println!("{m}"); // minimize 7.5 x ... params: price = 7.5
+println!("{m}"); // min 7.5 x ... params: price = 7.5
 ```
 
-## Checking the model structure
+## Checking the model kind
 
-oximo classifies the model from the expressions you write.
-A backend that rejects your model is usually telling you an expression is
-not what you assumed. For example, a product of two variables makes a row quadratic,
-a `ln` makes it nonlinear.
+oximo infers the [`ModelKind`][ModelKind] from the expressions you write. You never declare it. A backend that rejects your model is usually telling you an expression is a different kind than you assumed, so you can pin it down in a test:
 
-[`m.signature()`][signature] summarizes what the model contains.
-Compare it against the [backend table](../solvers/#what-each-backend-solves),
-then use `solver.validate_model(&m, &options)` to check the complete model
-against the backend and the options you intend to solve with.
+```rust
+assert_eq!(m.kind(), ModelKind::LP);
+```
+
+Compare the result against the [backend table](../solvers/#choosing-a-backend)
+for an initial choice, then use `solver.validate_model(&m, &options)` to check
+the complete model. `m.kind()` summarizes the registered representations; it does
+not establish compatibility with every constraint, domain, and selected option.
+
+### Models with PSD blocks
+
+Active PSD blocks normally give a model the `SDP` kind, or `MISDP` when it has
+integer variables or other discrete requirements. General quadratic constraints
+and nonlinear expressions take precedence.
+See [SDP backend limits](../solvers/#model-kind-support) for objective restrictions.
 
 ## Diagnosing infeasibility
 
-Sometimes the backend accepts the model and still returns _infeasible_. Each constraint is fine on its own, but together they can't all hold. Backends built on a solver with a native conflict refiner can express why by computing an **irreducible infeasible subsystem (IIS)**, a minimal set of constraints and variable bounds that are jointly infeasible, where dropping any one member makes the rest feasible.
+Sometimes the backend accepts the model's kind and still returns _infeasible_. Each constraint is fine on its own, but together they can't all hold. Backends built on a solver with a native conflict refiner can express why by computing an **irreducible infeasible subsystem (IIS)**, a minimal set of constraints and variable bounds that are jointly infeasible, where dropping any one member makes the rest feasible.
 
 Call [`compute_iis`][iis_compute] from the [`InfeasibilityDiagnosis`][infd] trait, then render the result against the model with [`Iis::report`][iis_report].
 
 ```rust
 use oximo::solvers::Gurobi;
 
-let m = Model::<Gurobi>::new("iis");
+let m = Model::new("iis");
 variable!(m, x >= 0.0);
 constraint!(m, floor, x >= 2.0);
 constraint!(m, ceil, x <= 1.0);
@@ -141,13 +150,13 @@ The report uses the model's own names, so `floor` and `ceil` point straight back
 
 ## When printing isn't enough
 
-| Error                         | Debugging steps                                                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Backend rejects the model     | Print [`m.signature()`](#checking-the-model-structure) and compare it with the [backend table](../solvers/#what-each-backend-solves) |
-| Model is too big to read      | Export it with [`io::write_lp`](../io/) (if linear)                                                                                  |
-| Solver returns nothing usable | Inspect `termination` and `primal_status`, not just `objective()`                                                                    |
-| Model reports infeasible      | Compute an [IIS](#diagnosing-infeasibility) (if supported by backend)                                                                |
-| Need the backend's own logs   | Set `.verbose(true)` in the options, or read `result.raw_log`                                                                        |
+| Error                         | Debugging steps                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| Backend rejects the model     | Check [`Model::kind()`][Model] against the [backend table](../solvers/#choosing-a-backend) |
+| Model is too big to read      | Export it with [`io::write_lp`](../io/) (if linear)                                        |
+| Solver returns nothing usable | Inspect `termination` and `primal_status`, not just `objective()`                          |
+| Model reports infeasible      | Compute an [IIS](#diagnosing-infeasibility) (if supported by backend)                      |
+| Need the backend's own logs   | Set `.verbose(true)` in the options, or read `result.raw_log`                              |
 
 After a solve, [`result.report(&m)`](../results/#reading-results) pairs the model with its solution in one print-out.
 
@@ -157,7 +166,7 @@ After a solve, [`result.report(&m)`](../results/#reading-results) pairs the mode
 - [Modeling](../modeling/): back to variables, sets, and rule-style constraints
 
 [Model]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html
-[signature]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html#method.signature
+[ModelKind]: https://docs.rs/oximo/latest/oximo/prelude/enum.ModelKind.html
 [Expr]: https://docs.rs/oximo/latest/oximo/prelude/struct.Expr.html
 [d_expr]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html#method.display_expr
 [d_row]: https://docs.rs/oximo/latest/oximo/prelude/struct.Model.html#method.display_row

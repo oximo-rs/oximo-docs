@@ -70,13 +70,13 @@ See [Modeling > Semidefinite constraints](../modeling/#semidefinite-constraints)
 
 ## Other backends
 
-The [Solvers][Solvers] guide compares model-kind support and summarizes the
+The [Solvers][Solvers] guide shows which constructs each backend solves and summarizes the
 installation requirements of every backend. Enable a backend with its feature,
 for example:
 
 ```toml
 [dependencies]
-oximo = { version = "0.8", features = ["pounce"] }
+oximo = { version = "0.9", features = ["pounce"] }
 ```
 
 With no solver feature, you can still construct models and export them through

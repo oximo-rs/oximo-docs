@@ -16,7 +16,7 @@ The optional `oximo-gdp` crate adds GDP modeling to the ordinary `Model`.
 Reformulation converts the logical and conditional components into algebraic
 constraints that a compatible solver can handle. Choose from
 [Big-M and Hull](#reformulations-available). For solving, prefer
-`solver.with_gdp(...).solve(...)`: it reformulates the model and returns results
+`model.with_gdp(...).solve(...)`: it reformulates the model and returns results
 for your declared variables and Hull activations. Use explicit reformulation to
 export or inspect the transformed model, or to create an independent copy.
 
@@ -26,7 +26,7 @@ Enable the `gdp` feature on `oximo`:
 
 ```toml
 [dependencies]
-oximo = { version = "0.8.0", features = ["gdp", "highs"] }
+oximo = { version = "0.9.0", features = ["gdp", "highs"] }
 ```
 
 In this case, `gdp` provides modeling and reformulation while `highs` provides
@@ -94,7 +94,7 @@ constraints or attach them to individual conditional rows:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("Boolean decisions");
+let model = Model::untyped("Boolean decisions");
 boolean_variable!(model, selected);
 boolean_variable!(model, mode[i in 0..2]);
 ```
@@ -164,7 +164,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::new("unit selection");
+    let model = Model::<Highs>::new("unit selection");
     variable!(model, 0.0 <= flow <= 10.0);
     variable!(model, 0.0 <= cost <= 2.0);
 
@@ -179,9 +179,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let choice = disjunction!(model, unit, [small, large]);
     objective!(model, Max, flow - cost);
 
-    let result = Highs
+    let result = model
         .with_gdp(BigM::default())
-        .solve(&model, &HighsOptions::default())?;
+        .solve(&HighsOptions::default())?;
 
     println!("objective: {:?}", result.objective());
     println!("flow: {:?}", result.value_of(flow)?);
@@ -214,8 +214,23 @@ status and solution availability.
 
 Declare algebraic variables and objectives on the global model. The block
 receiver supports scalar algebraic constraints, including nonlinear expressions,
-ranges, indexed families, and `sum!`. **Conditional variables, objectives, cones,
+ranges, indexed families, and `sum!`. **Conditional variables, objectives,
 native indicators, and SOS constraints are not supported.**
+
+Blocks also accept second-order cones with affine components, either standard
+\\(\\lVert w \\rVert_2 \\le t\\) or rotated \\(\\lVert w \\rVert_2^2 \\le 2 u v\\):
+
+```rust
+let a = disjunct!(model, a, |d| {
+    soc_constraint!(d, disk, [x - 1.0, y - 1.0] <= 0.5);
+});
+let b = disjunct!(model, b, |d| {
+    soc_constraint!(d, [x + 1.0] in rotated(u, v));
+});
+```
+
+Hull writes the exact Hull of each cone. Big-M relaxes it to
+\\(\\lVert w \\rVert_2 \\le t + M (1 - y)\\).
 
 ## Boolean-tagged constraints
 
@@ -241,7 +256,7 @@ $$
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("tagged choices");
+let model = Model::untyped("tagged choices");
 variable!(model, 0.0 <= x <= 3.0);
 boolean_variable!(model, selected[i in 0..2]);
 
@@ -426,7 +441,7 @@ with `parent = ...`:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("nested technology selection");
+let model = Model::untyped("nested technology selection");
 variable!(model, 0.0 <= flow <= 8.0);
 boolean_variable!(model, present);
 boolean_variable!(model, absent);
@@ -480,6 +495,7 @@ The main options are:
 | Option                                                                            | When to use it                                                                                                                               |
 | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `options.with_big_m(row, BigMValues::upper(value))` or `BigMValues::lower(value)` | Supply a justified \\(M\\) for one row side when you can improve on automatic estimation. Values must be finite and nonnegative.             |
+| `options.with_soc_big_m(cone, value)`                                             | Supply \\(M\\) for a conditional cone. It must cover \\(\\lVert w \\rVert_2 - t\\) wherever the cone is inactive.                            |
 | `BigM::default().with_fallback_big_m(value)`                                      | Supply a justified value for sides where automatic estimation cannot find a finite \\(M\\). It does not replace a finite automatic estimate. |
 | `BigM::default().with_hierarchical_tightening(false)`                             | Disable ancestor tightening for nested groups, for example to compare formulations.                                                          |
 | `options.with_bound_tightening(false)`                                            | Disable affine bound propagation, including hierarchical propagation. Estimates then rely on declared bounds.                                |
@@ -505,7 +521,8 @@ The main options are:
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Hull::default().with_inclusive_policy(...)`                  | Rejects `AtLeastOne` groups by default. Enable `HullInclusivePolicy::Enumerate { max_patterns }` to preserve inclusive selection.                                                       |
 | `options.with_hull_reference_coordinate(variable, reference)` | References default to zero. Set a finite reference when a nonlinear function is undefined at zero, or to improve coordinate scaling. Pass a bare variable handle from the source model. |
-| `Hull::default().with_epsilon(value)`                         | Uses `1e-6` for nonlinear perspective regularization. A custom value must be finite and strictly between zero and one.                                                                  |
+| `Hull::default().with_epsilon(value)`                         | Uses `1e-6` for nonlinear perspective regularization. A custom value must be finite and strictly between zero and one. It affects only rows and sides written as perspectives.          |
+| `Hull::default().with_quadratic(...)`                         | Uses `HullQuadratic::Auto(HullConeForm::Explicit)`, which picks an exact or convex form for each quadratic row side; see [Quadratic rows](#quadratic-rows).                             |
 
 A nonlinear reference must make both the reference evaluation and the generated
 perspective domain safe. It doesn't need to satisfy the branch's constraints, and a
@@ -523,7 +540,7 @@ zero is not a valid reference for the logarithm below:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("logarithmic Hull");
+let model = Model::untyped("logarithmic Hull");
 variable!(model, 1.0 <= flow <= 4.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, flow.ln() <= 3.0_f64.ln());
@@ -536,6 +553,97 @@ model.reformulate_gdp(options)?;
 Use `with_hull_reference_coordinates(...)` to set references for several
 variables at once; see [Affine rows and reference coordinates](#affine-rows-and-reference-coordinates).
 
+#### Quadratic rows
+
+The regularized perspective used for general nonlinear rows divides by the
+activation variable, is exact only at binary values, and depends on epsilon.
+Following Gusev and Bernal Neira,
+[Exact Hull Reformulation for Quadratically Constrained Generalized Disjunctive Programs](https://doi.org/10.48550/arXiv.2508.16093),
+rows with quadratic nonlinearities can instead use exact Hull formulations
+without division or epsilon. By default, Hull chooses a form for each
+one-sided row side:
+
+| Side                                                                 | Form                                                            |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Affine, or its quadratic part cancels                                | Exact affine Hull                                               |
+| Not quadratic, or uses a variable without a Hull copy                | Regularized perspective (whole row)                             |
+| Convex, with a cone                                                  | Exact cone (CEHR), a rotated second-order cone plus linear rows |
+| Nonconvex, but a rotated cone such as \\(x^2 \\le y z\\)             | Exact rotated cone                                              |
+| Convex, but no cone can be built                                     | Regularized perspective                                         |
+| Too large to certify (more than 512 variables linked by cross terms) | Regularized perspective                                         |
+| Otherwise nonconvex, or an equality                                  | Exact homogenization (GEHR)                                     |
+
+A `<=` side is convex when its quadratic part is convex, and a `>=` side when
+it is concave. Convexity is checked numerically for each block of variables
+linked by cross terms. As a result, a convex disjunct keeps a convex continuous
+relaxation, and every other quadratic side stays exact at fractional
+activations. See [Exact quadratic Hull](#exact-quadratic-hull) for the
+generated rows.
+
+`Hull::default().with_quadratic(...)` selects another strategy:
+
+| `HullQuadratic` | Generated rows                                                                                                                                   | Use with                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `Auto(form)`    | The per-side choice above (default, with `HullConeForm::Explicit`).                                                                              | Most models.                                                                     |
+| `Perspective`   | Regularized perspectives for every nonlinear row, as in Pyomo's `gdp.hull` and DisjunctiveProgramming.jl's `Hull()`. Skips the curvature checks. | Solvers that accept general nonlinear expressions, or matching those tools.      |
+| `Homogeneous`   | GEHR for every quadratic row: exact at every activation value, but a convex source row usually becomes nonconvex.                                | Global solvers for nonconvex quadratics, such as Gurobi, SCIP, or BARON.         |
+| `Conic(form)`   | Like `Auto`, but convex sides without a cone, and sides too large to certify, use GEHR instead of the perspective.                               | Conic or global solvers, when you prefer exactness to convexity for those sides. |
+
+```rust
+use oximo::prelude::*;
+use oximo::solvers::Gurobi;
+
+let model = Model::<Gurobi>::new("two disks");
+variable!(model, -5.0 <= x <= 5.0);
+variable!(model, -5.0 <= w <= 5.0);
+let upper = disjunct!(model, upper, |d| {
+    constraint!(d, (x - 1.0) * (x - 1.0) + (w - 1.0) * (w - 1.0) <= 1.0);
+});
+let left = disjunct!(model, left, |d| {
+    constraint!(d, (x + 2.0) * (x + 2.0) + w * w <= 0.5);
+});
+disjunction!(model, [upper, left]);
+objective!(model, Max, x + w);
+
+// Both disks become exact cones with the default Hull.
+let result = model
+    .with_gdp(Hull::default())
+    .solve(&GurobiOptions::default())?;
+```
+
+`HullConeForm` selects how each cone is written:
+
+- `Explicit` adds a rotated second-order cone constraint.
+- `Algebraic` writes the same cone as a quadratic row, for solvers or file
+  formats without cone constraints, and skips building cone factors. Solvers
+  usually still recognize it as a cone.
+
+`options.with_cone_output(output)` sets how every generated cone is written.
+Options include `Native`, `Standard`, `Rotated`, or `Algebraic` (quadratic rows).
+
+`with_gdp(...)` keeps a requested output when the backend accepts it, and
+always keeps `Algebraic`. Otherwise it writes rotated cones as standard cones
+for backends with only standard cones, and writes cones algebraically for
+backends without cones.
+
+Source rows and sides that use neither a cone nor the exact affine Hull are
+listed in `report.hull_quadratic_fallbacks`, with the reason and the form used
+instead. See [Quadratic Hull reports](#quadratic-hull-reports).
+
+Quadratic rows generated by nested reformulations, such as child Big-M rows
+under an [enumerated](#inclusive-selection) Hull ancestor, do not get cones.
+Under `Auto`, they get the perspective when convex or too large to certify,
+and GEHR otherwise.
+
+In nested disjunctions, explicit cones stay exact cones through every Hull
+ancestor, unless an ancestor selects `HullConeForm::Algebraic`, which writes
+them as quadratic rows. A Big-M ancestor keeps cones that are local to its
+branch and relaxes the others as quadratic rows. For algebraic cones and other
+quadratic rows, use the same `with_quadratic` option on enclosing Hull
+disjunctions: an ancestor that
+[enumerates inclusive patterns](#inclusive-selection) with `Perspective` turns
+them back into regularized perspectives.
+
 #### Inclusive selection
 
 Hull requires `ExactlyOne` by default. To preserve `AtLeastOne` semantics,
@@ -544,7 +652,7 @@ explicitly enable local activation-pattern enumeration:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("inclusive Hull");
+let model = Model::untyped("inclusive Hull");
 variable!(model, 0.0 <= flow <= 4.0);
 boolean_variable!(model, left);
 boolean_variable!(model, right);
@@ -572,17 +680,26 @@ in place, calls the backend with its ordinary options, and returns results for
 your declared variables and Hull activations:
 
 ```rust
-let result = Highs
+let result = model
     .with_gdp(Hull::default())
-    .solve(&model, &HighsOptions::default())?;
+    .solve(&HighsOptions::default())?;
 
 println!("flow: {:?}", result.value_of(flow)?);
 ```
 
-Other generated variables and multipliers for generated rows are omitted,
-including auxiliaries from earlier SOS or indicator reformulations. This also
-applies to duals retrieved through `dual_of`. Variables and ordinary constraints
-declared between solves remain available in later results.
+This works on a model typed for one backend, such as `Model<Highs>`. For untyped
+models, tuple targets, or a configured solver, call it on the solver instead:
+`Highs.with_gdp(Hull::default()).solve(&model, &options)`. For repeated solves, use
+`model.persistent().with_gdp(Hull::default())`.
+
+The backend checks the generated constraints when solving, not at compile time. If
+it rejects them, the model stays reformulated.
+
+Other generated variables and multipliers for generated rows and cones are
+omitted, including auxiliaries from earlier SOS or indicator reformulations.
+This also applies to duals retrieved through `dual_of` and `soc_dual_of`.
+Variables, ordinary constraints, and cones declared between solves remain
+available in later results.
 The transformation report is available through
 `model.gdp_reformulations()`; see [Hull activation queries](#hull-copy-and-activation-reports).
 
@@ -601,9 +718,9 @@ disjunctions. This configuration uses Big-M by default and Hull for `choice`:
 let gdp = GdpReformulationOptions::new(BigM::default())
     .with_method(choice, Hull::default());
 
-let result = Highs
+let result = model
     .with_gdp(gdp)
-    .solve(&model, &HighsOptions::default())?;
+    .solve(&HighsOptions::default())?;
 ```
 
 The same configuration can instead be passed to `model.reformulate_gdp(gdp)`
@@ -630,7 +747,8 @@ model.reformulate_gdp(Hull::default())?;
 let result = Highs.solve(&model, &HighsOptions::default())?;
 ```
 
-To transform an independent copy instead, use `model.to_reformulated_gdp_model(...)`.
+`reformulate_gdp` needs an untyped model. To transform an independent copy of any
+model instead, use `model.to_reformulated_gdp_model(...)`.
 
 ### Planning and expansion limits
 
@@ -639,7 +757,7 @@ Inspect a fully validated reformulation without changing the source model:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("planned Hull");
+let model = Model::untyped("planned Hull");
 variable!(model, 0.0 <= flow <= 4.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, flow <= 2.0);
@@ -713,6 +831,14 @@ the LP relaxation, where binary counterparts can take fractional values. Large \
 weaken that relaxation and increase differences in coefficient scale, which can
 slow solving and cause numerical problems. An \\(M\\) that is too small can remove
 feasible solutions.
+
+Solver integrality tolerances can also interact with \\(M\\). If a binary value
+near zero is accepted as zero within tolerance, a linking row such as
+\\(x \\le My\\) may still permit a small positive \\(x\\), roughly on the order
+of \\(M\\) times that tolerance (in addition to primal-feasibility effects).
+Large \\(M\\) values magnify this possible leakage, another reason to derive
+valid, tight values and check the returned solution against the original
+conditional rows.
 
 Prefer a per-row explicit \\(M\\) when you can justify a tighter value using
 problem-specific restrictions that automatic estimation does not capture.
@@ -836,7 +962,7 @@ lower bound does not matter:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("missing M");
+let model = Model::untyped("missing M");
 variable!(model, x);
 boolean_variable!(model, active);
 let row = disjunct_constraint!(model, active, limit, x <= 2.0);
@@ -854,7 +980,7 @@ encode that restriction when rebuilding the source. The upper \\(M\\) is then es
 as 20, apart from numerical rounding:
 
 ```rust
-let bounded = Model::new("bounded M");
+let bounded = Model::untyped("bounded M");
 variable!(bounded, 0.0 <= x <= 22.0);
 boolean_variable!(bounded, active);
 disjunct_constraint!(bounded, active, limit, x <= 2.0);
@@ -903,7 +1029,7 @@ though a conditional row would make \\(x\\) positive when selected:
 ```rust
 use oximo::prelude::*;
 
-let model = Model::new("unsafe logarithm");
+let model = Model::untyped("unsafe logarithm");
 variable!(model, 0.0 <= x <= 10.0);
 boolean_variable!(model, active);
 disjunct_constraint!(model, active, positive, x >= 1.0);
@@ -923,7 +1049,7 @@ Choose one of the following fixes:
 mode, rebuild with a strictly positive global lower bound:
 
 ```rust
-let safe = Model::new("safe logarithm");
+let safe = Model::untyped("safe logarithm");
 variable!(safe, 1.0 <= x <= 10.0);
 boolean_variable!(safe, active);
 disjunct_constraint!(safe, active, log_cap, x.ln() <= 1.0);
@@ -1019,7 +1145,7 @@ use oximo::prelude::*;
 use oximo::{HighsOptions, solvers::Highs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = Model::new("nested Hull technology selection");
+    let model = Model::<Highs>::new("nested Hull technology selection");
     variable!(model, 0.0 <= flow <= 8.0);
     boolean_variable!(model, present);
     boolean_variable!(model, absent);
@@ -1033,9 +1159,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     disjunction!(model, [technology[0], technology[1]], parent = present);
     objective!(model, Max, flow);
 
-    let result = Highs
+    let result = model
         .with_gdp(Hull::default())
-        .solve(&model, &HighsOptions::default())?;
+        .solve(&HighsOptions::default())?;
     println!("flow: {:?}", result.value_of(flow)?);
     println!("high-capacity technology: {:?}", result.boolean_value_of(technology[1])?);
     Ok(())
@@ -1066,7 +1192,9 @@ finite value strictly between zero and one. At binary activations the transforme
 row recovers the source behavior. For convex disjunct sets, the continuous
 relaxation approximates the closed perspective as epsilon approaches zero.
 Nonconvex source rows remain nonconvex. Choose a backend that supports the
-generated nonlinear expressions, such as SCIP.
+generated nonlinear expressions, such as SCIP. By default, quadratic rows
+avoid epsilon except for convex sides without a cone; see
+[Quadratic rows](#quadratic-rows) and [Exact quadratic Hull](#exact-quadratic-hull).
 
 A reference need not satisfy the branch's constraints, but it must make reference
 evaluations and the generated perspective domains safe. Validation covers the
@@ -1085,6 +1213,56 @@ rows. Recovery checks account for summation and multiplication roundoff.
 Zero effective bounds allow ordinary roundoff based on the retained source
 coefficients, independently of reference magnitudes. Nonzero effective bounds
 use a relative precision check.
+
+#### Exact quadratic Hull
+
+For a source row \\(x^\\top Q x + c^\\top x + d \\le 0\\) and activation \\(y\\),
+`HullQuadratic::Homogeneous` multiplies the perspective by \\(y\\) instead of
+dividing by it. With unshifted copies \\(u = y x\\), it generates
+
+$$
+u^\\top Q u + (c^\\top u)\\, y + d\\, y^2 \\le 0.
+$$
+
+At \\(y = 1\\) this is the source row, and at \\(y = 0\\) it forces \\(u = 0\\)
+together with the copy bounds. For \\(y > 0\\) it is the source row at
+\\(x = u / y\\), so for convex disjunct sets the continuous relaxation is the
+exact Hull, without epsilon.
+
+`Auto` and `Conic` use an epigraph variable \\(t\\) for a convex side:
+
+$$
+u^\\top Q u \\le t\\, y, \\qquad t + c^\\top u + d\\, y \\le 0, \\qquad
+0 \\le t \\le U y.
+$$
+
+The first row is a rotated second-order cone, and \\(U\\) bounds \\(t\\) over
+the variable bounds. When \\(U\\) overflows the side has no cone (`UnboundedEpigraph`),
+so `Auto` uses the perspective and `Conic` uses GEHR. `HullConeForm::Explicit` factors
+\\(Q = L L^\\top\\) and writes it as
+
+$$
+\\lVert L^\\top u \\rVert_2^2 \\le 2 \\cdot \\tfrac{t}{2} \\cdot y.
+$$
+
+Factor entries that the convexity check treats as zero are dropped, so the
+explicit cone can be looser than \\(u^\\top Q u \\le t\\, y\\) by about that
+tolerance. A `>=` side uses \\(-Q\\), \\(-c\\), and \\(-d\\). For a copy
+with a nonzero [reference](#affine-rows-and-reference-coordinates), Hull adds a
+variable \\(u = z + r y\\) defined by a linear equality, so that \\(y\\) appears
+only in the product with \\(t\\).
+
+A rotated-cone side \\(\\lVert F x \\rVert_2^2 + k \\le (\\alpha x_i + \\beta)(\\gamma x_j + \\delta)\\)
+with \\(k \\ge 0\\) is its own perspective:
+
+$$
+\\lVert F u \\rVert_2^2 + k\\, y^2 \\le (\\alpha u_i + \\beta y)(\\gamma u_j + \\delta y).
+$$
+
+The head coefficients and \\(k\\) must be exact in floating point. A side whose
+head cannot be written exactly, such as \\(x^2 \\le 3 y z + y + z\\), uses the
+`Homogeneous` form, since it is not convex. As for convex sides, \\(F\\) can be looser than the source
+row by the convexity tolerance.
 
 #### Inclusive disjunctions
 
@@ -1180,9 +1358,12 @@ println!("{}", report.display(&model));
 
 For programmatic variable inspection, `report.generated_variables(&model)`
 
-Generated variable and row fields use `GeneratedVarId` and
-`GeneratedConstraintId`. Ordinary variable-handle and scalar-row APIs do not
-accept these types directly. Use `id.raw_id()` explicitly when inspecting the
+Generated variable, row, and cone fields use `GeneratedVarId`,
+`GeneratedConstraintId`, and `GeneratedSocConstraintId`. Fields that can hold
+either a row or a cone, such as `report.rows[i].constraints`, use
+`GdpGeneratedConstraint` (`Algebraic` or `SecondOrderCone`, with `algebraic()`
+and `second_order_cone()` accessors). Ordinary variable-handle and scalar-row APIs
+do not accept these types directly. Use `id.raw_id()` explicitly when inspecting the
 transformed model's registries. Use the Hull activation helpers below to query
 activation values retained by `with_gdp`.
 
@@ -1222,6 +1403,31 @@ solution's identity for `SolverResult`. Use the transformed copy's report when
 querying that copy's result. When a model is copied, its reports rebind ownership while sharing
 artifact storage.
 
+### Quadratic Hull reports
+
+Unless [`with_quadratic`](#quadratic-rows) selects `Perspective`, three more
+report fields describe the generated artifacts:
+
+| Field                             | Contents                                                                                                                                                                                                                                                              |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report.hull_epigraphs`           | One entry per epigraph cone (convex sides only): source row, `side`, the epigraph variable `generated`, its bound `upper`, and the activation, as in `hull_variables`. `cones` lists the generated cone, explicit or algebraic, once per enumerated ancestor pattern. |
+| `report.hull_unshifted`           | One entry per shifted copy used in a cone: the `copy`, the unshifted variable `generated`, and its defining row in `constraints`.                                                                                                                                     |
+| `report.hull_quadratic_fallbacks` | Source rows, or row sides, that used neither a cone nor the exact affine Hull. `side` is `None` when the whole row fell back, `reason` explains why, `used` is the form used instead, and `convex` is the side's certified curvature.                                 |
+
+`fallback.is_loss()` marks entries that lose exactness or may lose convexity
+at fractional activations. `report.hull_quadratic_losses()` iterates over the
+losses only, use `fallback.display(&model)`:
+
+```rust
+for fallback in report.hull_quadratic_losses() {
+    println!("{}", fallback.display(&model));
+}
+```
+
+```text
+a::c (upper): unbounded epigraph, used perspective [loss]
+```
+
 Transformed disjunct groups cannot be extended. Bound and parameter mutations
 that would invalidate transformed rows are rejected. To change dependent data,
 update the unreformulated source and create a fresh transformed copy.
@@ -1229,7 +1435,10 @@ update the unreformulated source and create a fresh transformed copy.
 Ordinary solver calls, persistent solves, and LP/MPS/NL export reject pending
 GDP components. `with_gdp(...).solve(...)` reformulates them before invoking the
 backend. Use `model.has_unreformulated_gdp()` to check whether reformulation is
-still required. Exported files contain the resulting algebraic model.
+still required. Exported files contain the resulting algebraic model. LP, MPS,
+and NL export cannot write the cones that the default Hull generates for
+quadratic rows; reformulate with `GdpConeOutput::Algebraic` first, see
+[Quadratic rows](#quadratic-rows).
 
 ## Examples and further reading
 

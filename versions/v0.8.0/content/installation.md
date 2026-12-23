@@ -70,7 +70,7 @@ See [Modeling > Semidefinite constraints](../modeling/#semidefinite-constraints)
 
 ## Other backends
 
-The [Solvers][Solvers] guide shows which constructs each backend solves and summarizes the
+The [Solvers][Solvers] guide compares model-kind support and summarizes the
 installation requirements of every backend. Enable a backend with its feature,
 for example:
 
