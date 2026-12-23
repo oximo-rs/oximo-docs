@@ -388,7 +388,7 @@ with concurrent solving.
 Set `GUROBI_HOME` to the installation directory before building and make sure a
 Gurobi license is active.
 
-> Note: Only Gurobi v13 and later are supported.
+> Note: Only Gurobi v14 and later are supported.
 
 ```toml
 [dependencies]
