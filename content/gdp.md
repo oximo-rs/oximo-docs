@@ -1356,7 +1356,8 @@ println!("{report}");
 println!("{}", report.display(&model));
 ```
 
-For programmatic variable inspection, `report.generated_variables(&model)`
+For programmatic variable inspection, use `report.generated_variables(&model)`
+to access read-only metadata directly.
 
 Generated variable, row, and cone fields use `GeneratedVarId`,
 `GeneratedConstraintId`, and `GeneratedSocConstraintId`. Fields that can hold
