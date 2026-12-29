@@ -139,6 +139,10 @@ let options = MpsReadOptions {
 let model = read_mps_file_with("cplex-model.mps", &options)?;
 ```
 
+An integer column inside `INTORG`/`INTEND` markers with no `BOUNDS` record is
+read with bounds `[0, 1]`, following the usual MPS convention. Use a `PL` record
+for an integer with no upper bound.
+
 Malformed input returns [IoError::InvalidMps][IoError]. Multiple alternative
 RHS, range, or bounds vectors and unsupported MPS constructs return
 [IoError::UnsupportedMps][IoError].
